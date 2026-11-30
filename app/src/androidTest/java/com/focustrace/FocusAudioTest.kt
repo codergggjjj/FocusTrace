@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
 import com.focustrace.data.repository.FocusAudioRepository
+import com.focustrace.focus.MusicSource
 import com.focustrace.notification.FocusTimerService
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -193,7 +194,9 @@ class FocusAudioTest {
         val sources = listOf(makeWave(30), makeWave(30))
         val added = mutableListOf<com.focustrace.data.repository.FocusAudioTrack>()
         val audio = container.focusAudioPlayer
+        val originalSource = container.externalMusic.state.value.source
         try {
+            withContext(Dispatchers.Main) { container.externalMusic.select(MusicSource.LOCAL) }
             sources.forEach { added += repository.importAudio(Uri.fromFile(it)) }
             repository.select(added.first().id)
             container.lifecycle.awaitEvents()
@@ -211,14 +214,26 @@ class FocusAudioTest {
             withTimeout(5000) { audio.state.first { it.playing && it.track?.id == firstId } }
             withContext(Dispatchers.Main) { audio.previous() }
             withTimeout(5000) { audio.state.first { it.playing && it.track?.id == added.last().id } }
+            withContext(Dispatchers.Main) {
+                audio.pause()
+                audio.playTrack(added.first().id)
+            }
+            withTimeout(5000) { audio.state.first { it.playing && it.track?.id == added.first().id } }
+            assertEquals(added.first().id, repository.library.first().selectedId)
             assertEquals(1, container.database.focusSessionDao().latest()?.status)
             container.pomodoro.pause()
             withTimeout(5000) { audio.state.first { !it.canPlay && !it.foregroundActive } }
-            withContext(Dispatchers.Main) { audio.next() }
-            assertEquals(added.last().id, audio.state.value.track?.id)
+            withContext(Dispatchers.Main) {
+                audio.next()
+                audio.playTrack(added.last().id)
+            }
+            assertEquals(added.first().id, audio.state.value.track?.id)
         } finally {
             container.pomodoro.finish()
-            withContext(Dispatchers.Main) { audio.stop() }
+            withContext(Dispatchers.Main) {
+                audio.stop()
+                container.externalMusic.select(originalSource)
+            }
             app.stopService(Intent(app, FocusTimerService::class.java))
             added.forEach { repository.remove(it.id) }
             previous.selectedId?.let { repository.select(it) }

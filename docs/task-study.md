@@ -8,7 +8,9 @@
 
 ## 数据与状态
 
-沿用 `focus_sessions` 和已有统计口径：`taskId` 匹配、已有结束时间、状态为休息或结束、`focusSeconds > 300`。正常计时和手动记录同等计入。不改变数据库结构、计时或分心规则。
+创建或编辑待办时可填写累计学习目标，单位为分钟。例如输入 1200 即为 20 小时。清空后关闭目标。学习详情按该待办全部历史有效时长显示进度、剩余时长或“已达标”。修改目标、完成待办或切换趋势日期范围均保留历史记录。重复规则生成的新待办沿用创建时的目标值，各次待办独立累计。
+
+沿用 `focus_sessions` 和已有统计口径：`taskId` 匹配、已有结束时间、状态为休息或结束、`focusSeconds > 300`。正常计时和手动记录同等计入。Room 版本 10 在待办中保存 `studyGoalMinutes`，旧待办默认为 0（关闭）。
 
 `FocusSessionDao.observeTaskStatistics` 按待办查询；`StatisticsRepository.taskStudy` 在后台聚合累计指标、日期分组，并调用原有 `summarizeStatistics` 生成趋势。没有单独保存统计结果。
 

@@ -14,7 +14,7 @@ import org.junit.Test
 class BackupFormatTest {
     @Test fun roundTripPreservesTaskSessionDistractionAndSettings() {
         val task = TaskEntity(id = 7, title = "操作系统", targetMinutes = 25,
-            createdAt = 100, updatedAt = 200, timerType = 1)
+            createdAt = 100, updatedAt = 200, timerType = 1, studyGoalMinutes = 1200)
         val session = FocusSessionEntity(id = 12, taskId = 7, type = 1,
             startTime = 1000, endTime = 721000, plannedSeconds = 0, focusSeconds = 700,
             distractionCount = 1, distractionSeconds = 20, status = 4,
@@ -28,6 +28,12 @@ class BackupFormatTest {
         val restored = BackupFormat.decode(BackupFormat.encode(data), data.customBackground)
 
         assertEquals(data.tasks, restored.tasks)
+        val manifest = org.json.JSONObject(BackupFormat.encode(data))
+        val savedTask = manifest.getJSONArray("tasks").getJSONObject(0)
+        savedTask.remove("studyGoalMinutes")
+        assertEquals(0, BackupFormat.decode(manifest.toString(), data.customBackground).tasks.single().studyGoalMinutes)
+        savedTask.put("studyGoalMinutes", -1)
+        assertTrue(runCatching { BackupFormat.decode(manifest.toString(), data.customBackground) }.isFailure)
         assertEquals(data.sessions, restored.sessions)
         assertEquals(data.distractions, restored.distractions)
         assertEquals(40, restored.settings.pomodoroMinutes)

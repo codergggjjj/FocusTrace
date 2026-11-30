@@ -15,5 +15,6 @@ data class TaskEntity(
     @ColumnInfo(defaultValue = "NULL") val repeatLastDate: String? = null,
     @ColumnInfo(defaultValue = "NULL") val repeatParentId: Long? = null,
     @ColumnInfo(defaultValue = "NULL") val repeatDate: String? = null,
-    @ColumnInfo(defaultValue = "0") val sortOrder: Long = 0
+    @ColumnInfo(defaultValue = "0") val sortOrder: Long = 0,
+    @ColumnInfo(defaultValue = "0") val studyGoalMinutes: Int = 0
 )

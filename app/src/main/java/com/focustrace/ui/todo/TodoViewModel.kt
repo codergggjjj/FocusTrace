@@ -11,6 +11,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import java.time.LocalDate
 import java.time.ZoneId
+import java.io.IOException
 import com.focustrace.statistics.*
 
 data class TodoData(val tasks: List<TaskEntity>, val activeSession: FocusSessionEntity?, val reportId: Long?,
@@ -35,12 +36,30 @@ class TodoViewModel(private val container: com.focustrace.data.AppContainer) : V
     private val todayRange = flow {
         while (currentCoroutineContext().isActive) {
             val zone = ZoneId.systemDefault()
-            repository.refreshRepeats()
             emit(statisticsRange(LocalDate.now(zone), StatisticsPeriod.DAY, zone))
             delay(60_000)
         }
-    }.distinctUntilChanged()
-    private val todayStatistics = todayRange.flatMapLatest(container.statisticsRepository::statistics)
+    }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), replay = 1)
+    private val todayStatistics = todayRange.onEach { repository.refreshRepeats() }.distinctUntilChanged()
+        .flatMapLatest(container.statisticsRepository::statistics)
+    private val goalTargets = container.settingsRepository.settings
+        .map { it.dailyGoalMinutes to it.weeklyGoalMinutes }.distinctUntilChanged()
+    val learningGoals = combine(todayRange.distinctUntilChanged(), goalTargets) { range, targets -> range to targets }
+        .flatMapLatest { (range, targets) ->
+            container.statisticsRepository.learningGoals(range.start, range.zone, targets.first, targets.second)
+        }.asLoadState().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LoadState.Loading)
+
+    fun saveLearningGoals(daily: Int, weekly: Int, done: () -> Unit) = write {
+        container.settingsRepository.setLearningGoals(daily, weekly)
+        done()
+    }
+
+    internal suspend fun claimGoalCelebration(period: StatisticsPeriod, start: LocalDate, targetMinutes: Int): Boolean =
+        try {
+            container.settingsRepository.claimGoalCelebration(period, start, targetMinutes)
+        } catch (_: IOException) {
+            false
+        }
     val uiState = combine(repository.allTasks, container.database.focusSessionDao().observeLatest(),
         container.database.focusSessionDao().observeLatestValidReportId(), container.settingsRepository.settings,
         todayStatistics) { tasks, session, reportId, settings, statistics ->
@@ -67,12 +86,14 @@ class TodoViewModel(private val container: com.focustrace.data.AppContainer) : V
             finally { _busy.value = false }
         }
     }
-    fun save(original: TaskEntity?, title: String, minutes: Int, timerType: Int, repeatType: String, done: () -> Unit) {
+    fun save(original: TaskEntity?, title: String, minutes: Int, timerType: Int, repeatType: String, studyGoalMinutes: Int, done: () -> Unit) {
         require(title.trim().isNotEmpty() && minutes in 1..1440 && timerType in 0..1)
         write {
             val now = System.currentTimeMillis()
-            val task = original?.copy(title = title.trim(), targetMinutes = minutes, repeatType = repeatType, timerType = timerType, categoryId = null, updatedAt = now)
-                ?: TaskEntity(title = title.trim(), targetMinutes = minutes, repeatType = repeatType, timerType = timerType, createdAt = now, updatedAt = now)
+            val task = original?.copy(title = title.trim(), targetMinutes = minutes, repeatType = repeatType, timerType = timerType,
+                studyGoalMinutes = studyGoalMinutes, categoryId = null, updatedAt = now)
+                ?: TaskEntity(title = title.trim(), targetMinutes = minutes, repeatType = repeatType, timerType = timerType,
+                    studyGoalMinutes = studyGoalMinutes, createdAt = now, updatedAt = now)
             if (original == null) repository.insert(task) else repository.update(task)
             done()
         }

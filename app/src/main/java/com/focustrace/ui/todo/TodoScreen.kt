@@ -2,7 +2,6 @@ package com.focustrace.ui.todo
 
 import com.focustrace.focus.FocusStatus
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -13,7 +12,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.CheckCircleOutline
-import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.SwapVert
@@ -22,7 +20,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -32,7 +29,6 @@ import com.focustrace.data.local.entity.TaskEntity
 import com.focustrace.ui.components.*
 
 private val TodoPagePadding = 20.dp
-private val TodoSectionSpacing = 16.dp
 private val TodoCardSpacing = 10.dp
 private val TodoCardRadius = 20.dp
 
@@ -43,6 +39,8 @@ fun TodoScreen(viewModel: TodoViewModel, onReport: (Long) -> Unit, onStudy: (Lon
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
+    val learningGoals by viewModel.learningGoals.collectAsStateWithLifecycle()
+    var editingGoals by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var editorOpen by rememberSaveable { mutableStateOf(false) }
     var deletingId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -50,6 +48,7 @@ fun TodoScreen(viewModel: TodoViewModel, onReport: (Long) -> Unit, onStudy: (Lon
     var filter by rememberSaveable { mutableStateOf(TodoFilter.PENDING) }
     var sorting by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val goalsVisible by remember { derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.key == "learning-goals" } } }
     val expandedFab by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 80 } }
     val readyData = (state as? LoadState.Ready)?.value
     val completedCount = remember(readyData?.tasks) { readyData?.tasks?.count { it.completed } ?: 0 }
@@ -68,11 +67,19 @@ fun TodoScreen(viewModel: TodoViewModel, onReport: (Long) -> Unit, onStudy: (Lon
     }) { padding ->
         LazyColumn(state = listState,
             modifier = Modifier.fillMaxSize().padding(padding).testTag("todo-list"),
-            contentPadding = PaddingValues(start = TodoPagePadding, end = TodoPagePadding, top = TodoPagePadding, bottom = 112.dp),
+            contentPadding = PaddingValues(start = TodoPagePadding, end = TodoPagePadding, top = 8.dp, bottom = 112.dp),
             verticalArrangement = Arrangement.spacedBy(TodoCardSpacing)) {
             item(key = "header", contentType = "header") {
-                PageHeader("待办", "把注意力留给重要的事")
-                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("待办", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+                    readyData?.reportId?.let { id ->
+                        TextButton(onClick = { onReport(id) }) {
+                            Icon(Icons.Outlined.BarChart, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("专注报告")
+                        }
+                    }
+                }
             }
             when (val current = state) {
                 LoadState.Loading -> item(key = "loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -81,9 +88,11 @@ fun TodoScreen(viewModel: TodoViewModel, onReport: (Long) -> Unit, onStudy: (Lon
                     val data = current.value
                     val completed = completedCount
                     val pending = data.tasks.size - completedCount
-                    item(key = "today", contentType = "summary") {
-                        TodayOverview(pending, completed, data.todayFocusSeconds)
-                        Spacer(Modifier.height(6.dp))
+                    item(key = "learning-goals", contentType = "summary") {
+                        HomeLearningGoals(learningGoals, data.todayFocusSeconds, goalsVisible, onEdit = {
+                            viewModel.clearError()
+                            editingGoals = true
+                        }, claimCelebration = viewModel::claimGoalCelebration)
                     }
                     data.activeSession?.let { session ->
                         item(key = "active", contentType = "summary") {
@@ -95,11 +104,6 @@ fun TodoScreen(viewModel: TodoViewModel, onReport: (Long) -> Unit, onStudy: (Lon
                             }
                         }
                     }
-                    data.reportId?.let { id ->
-                        item(key = "report", contentType = "summary") {
-                            FocusReportEntry { onReport(id) }
-                        }
-                    }
                     item(key = "filters", contentType = "filters") {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             TodoFilters(filter, pending, completed, Modifier.weight(1f)) { filter = it }
@@ -109,7 +113,6 @@ fun TodoScreen(viewModel: TodoViewModel, onReport: (Long) -> Unit, onStudy: (Lon
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        Spacer(Modifier.height(6.dp))
                     }
                     if (visibleTasks.isEmpty()) item(key = "empty-${filter.name}", contentType = "empty") {
                         TodoEmptyState(filter, data.tasks.isEmpty(), openNewTask)
@@ -135,7 +138,9 @@ fun TodoScreen(viewModel: TodoViewModel, onReport: (Long) -> Unit, onStudy: (Lon
                 onStudy = { original?.id?.let(onStudy) },
                 onDelete = { deletingId = original?.id },
                 onDismiss = { editorOpen = false },
-                onSave = { title, minutes, timerType, repeatType -> viewModel.save(original, title, minutes, timerType, repeatType) { editorOpen = false } })
+                onSave = { title, minutes, timerType, repeatType, goal ->
+                    viewModel.save(original, title, minutes, timerType, repeatType, goal) { editorOpen = false }
+                })
         }
         recordTaskId?.let { taskId ->
             com.focustrace.ui.statistics.ManualRecordDialog(
@@ -154,61 +159,14 @@ fun TodoScreen(viewModel: TodoViewModel, onReport: (Long) -> Unit, onStudy: (Lon
                 dismissButton = { TextButton(enabled = !busy, onClick = { deletingId = null }) { Text("取消") } })
         }
     }
-    error?.let { message ->
+    if (editingGoals) (learningGoals as? LoadState.Ready)?.value?.let { goals ->
+        LearningGoalsEditor(goals.daily.targetMinutes, goals.weekly.targetMinutes, busy, error,
+            onDismiss = { editingGoals = false; viewModel.clearError() },
+            onSave = { daily, weekly -> viewModel.saveLearningGoals(daily, weekly) { editingGoals = false } })
+    }
+    if (!editingGoals) error?.let { message ->
         AlertDialog(onDismissRequest = viewModel::clearError, title = { Text("操作未完成") }, text = { Text(message) },
             confirmButton = { TextButton(onClick = viewModel::clearError) { Text("知道了") } })
-    }
-}
-
-@Composable
-private fun TodayOverview(pending: Int, completed: Int, focusSeconds: Long) {
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(TodoCardRadius),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .58f)) {
-        Column(Modifier.padding(horizontal = 18.dp, vertical = 15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("待办概览", style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onPrimaryContainer)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OverviewItem("$pending", "待完成", Modifier.weight(1f))
-                OverviewItem("$completed", "累计已完成", Modifier.weight(1f))
-                OverviewItem(compactTodayDuration(focusSeconds), "今日专注", Modifier.weight(1.25f), emphasized = true)
-            }
-        }
-    }
-}
-
-@Composable
-private fun OverviewItem(value: String, label: String, modifier: Modifier, emphasized: Boolean = false) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(value, style = MaterialTheme.typography.titleLarge,
-            color = if (emphasized) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimaryContainer,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(label, style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .68f))
-    }
-}
-
-private fun compactTodayDuration(seconds: Long): String = when {
-    seconds >= 3600 -> "${seconds / 3600}h ${seconds % 3600 / 60}m"
-    seconds >= 60 -> "${seconds / 60}m"
-    else -> "0m"
-}
-
-@Composable
-private fun FocusReportEntry(onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick)
-        .padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(12.dp)),
-            contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.BarChart, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-        }
-        Column(Modifier.weight(1f)) {
-            Text("专注报告", style = MaterialTheme.typography.titleMedium)
-            Text("查看最近一次专注详情", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Icon(Icons.Outlined.ChevronRight, contentDescription = "查看专注报告",
-            tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -228,10 +186,10 @@ private fun TodoFilters(selected: TodoFilter, pending: Int, completed: Int, modi
 
 @Composable
 private fun TodoEmptyState(filter: TodoFilter, noTasks: Boolean, onAdd: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 36.dp), horizontalAlignment = Alignment.CenterHorizontally,
+    Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Icon(Icons.Outlined.CheckCircleOutline, contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary.copy(alpha = .72f), modifier = Modifier.size(38.dp))
+            tint = MaterialTheme.colorScheme.primary.copy(alpha = .72f), modifier = Modifier.size(32.dp))
         Text(when {
             noTasks -> "今天还没有待办"
             filter == TodoFilter.PENDING -> "今天的待办都完成了"
@@ -259,7 +217,7 @@ private fun TaskCard(task: TaskEntity, todaySessions: Int, sessionStatus: Int?, 
             MaterialTheme.colorScheme.surface.copy(alpha = .72f) else MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .72f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)) {
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically,
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Checkbox(modifier = Modifier.testTag("complete-task-${task.id}"), checked = task.completed,
                 onCheckedChange = { onToggle(task) }, enabled = !busy)

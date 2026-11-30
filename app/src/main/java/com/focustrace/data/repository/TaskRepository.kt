@@ -5,11 +5,13 @@ enum class TaskMove { UP, DOWN, TOP }
 class TaskRepository(private val tasks: TaskDao) {
     val allTasks = tasks.getAll()
     suspend fun insert(task: TaskEntity): Long {
+        require(task.studyGoalMinutes >= 0)
         require(TaskRepeat.valid(task.repeatType))
         return tasks.insertAtTop(task.copy(repeatLastDate = java.time.LocalDate.now().toString()))
     }
     suspend fun refreshRepeats() = tasks.refreshRepeats(java.time.LocalDate.now(), System.currentTimeMillis())
     suspend fun update(task: TaskEntity) {
+        require(task.studyGoalMinutes >= 0)
         require(TaskRepeat.valid(task.repeatType))
         tasks.updateKeepingRepeatCursor(task)
     }

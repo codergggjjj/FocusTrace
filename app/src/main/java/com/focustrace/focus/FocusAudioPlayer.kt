@@ -104,19 +104,29 @@ class FocusAudioPlayer(
         val index = tracks.indexOfFirst { it.id == state.value.track?.id }
         if (index < 0) return
         val next = tracks[(index + direction + tracks.size) % tracks.size]
-        val resume = state.value.foregroundActive
+        switchTo(next, playAfterSwitch = state.value.foregroundActive)
+    }
+
+    fun playTrack(id: String) {
+        if (!localSelected() || sessionStatus != 1 || state.value.switching) return
+        val track = tracks.firstOrNull { it.id == id } ?: return
+        if (state.value.track?.id == id) play()
+        else switchTo(track, playAfterSwitch = true)
+    }
+
+    private fun switchTo(track: FocusAudioTrack, playAfterSwitch: Boolean) {
         val previousSelection = selectedId
         stop()
         val request = generation
-        mutableState.update { it.copy(track = next, switching = true) }
+        mutableState.update { it.copy(track = track, switching = true) }
         scope.launch {
             try {
-                val saved = repository.rememberPlaying(next.id, previousSelection)
+                val saved = repository.rememberPlaying(track.id, previousSelection)
                 if (request != generation) return@launch
                 if (!saved) { stop(); return@launch }
-                selectedId = next.id
+                selectedId = track.id
                 mutableState.update { it.copy(switching = false) }
-                if (resume && sessionStatus == 1) play()
+                if (playAfterSwitch && sessionStatus == 1) play()
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 if (request == generation) fail("无法切换音乐，请重试")

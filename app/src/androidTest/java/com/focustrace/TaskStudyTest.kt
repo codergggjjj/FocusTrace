@@ -31,9 +31,17 @@ class TaskStudyTest {
         try {
             compose.onNodeWithTag("todo-list").performScrollToNode(hasText(task.title))
             compose.onNodeWithText(task.title).performClick()
+            val goal = compose.onNodeWithTag("task-study-goal-input")
+            goal.performScrollTo().performTextReplacement("0")
+            compose.onNodeWithText("保存").assertIsNotEnabled()
+            goal.performTextReplacement("180")
+            compose.onNodeWithText("保存").performClick()
+            compose.waitUntil(5000) { runBlocking { db.taskDao().getTask(taskId)?.studyGoalMinutes == 180 } }
+            compose.onNodeWithText(task.title).performClick()
             compose.onNodeWithText("学习详情").performScrollTo().performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithTag("task-study-total").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("task-study-count").assertTextEquals("2 次")
+            compose.onNodeWithText("目标 3 小时 · 还差 1 小时").assertExists()
             compose.onNodeWithText("近 30 天").performClick()
             compose.activityRule.scenario.recreate()
             compose.onNodeWithText("近 30 天").assertIsSelected()
@@ -44,6 +52,7 @@ class TaskStudyTest {
             compose.waitUntil(5000) { compose.onAllNodesWithText("编辑专注记录").fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithTag("task-study-list").performScrollToIndex(0)
             compose.onNodeWithTag("task-study-total").assertTextContains("3 小时", substring = true)
+            compose.onNodeWithText("目标 3 小时 · 已达标").assertExists()
             compose.onNodeWithTag("task-study-list").performScrollToNode(hasTestTag("task-study-record-$timerId"))
             compose.onNodeWithTag("task-study-record-$timerId").performClick()
             compose.onNodeWithText("专注报告").assertIsDisplayed()
@@ -79,6 +88,7 @@ class TaskStudyTest {
             compose.waitUntil(5000) { runBlocking { db.focusSessionDao().getSession(recordId) == null } }
             compose.onNodeWithTag("task-study-list").performScrollToIndex(0)
             compose.onNodeWithTag("task-study-count").assertTextEquals("0 次")
+            compose.onNodeWithText("目标 3 小时 · 还差 3 小时").assertExists()
             compose.onNodeWithContentDescription("返回待办编辑").performClick()
             compose.onNodeWithText("编辑待办").assertIsDisplayed()
         } finally {

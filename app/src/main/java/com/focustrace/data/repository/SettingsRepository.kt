@@ -3,10 +3,14 @@ import android.net.Uri
 import com.focustrace.data.datastore.SettingsDataStore
 import com.focustrace.data.datastore.UserSettings
 import kotlinx.coroutines.flow.first
+import com.focustrace.statistics.StatisticsPeriod
+import java.time.LocalDate
 class SettingsRepository(private val store: SettingsDataStore, private val images: FocusBackgroundImageStore) {
     val settings = store.settings
     suspend fun setDistractionThreshold(seconds: Int) = store.setDistractionThreshold(seconds)
     suspend fun setLearningGoals(daily: Int, weekly: Int) = store.setLearningGoals(daily, weekly)
+    internal suspend fun claimGoalCelebration(period: StatisticsPeriod, start: LocalDate, targetMinutes: Int) =
+        store.claimGoalCelebration(period, start, targetMinutes)
     suspend fun update(settings: UserSettings) {
         val previous = store.settings.first().focusBackgroundCustomPath
         store.update(settings)

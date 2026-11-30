@@ -16,12 +16,14 @@ class ExternalMusicTargetTest {
         val sessions = listOf(qq, netease)
         target.bind(sessions, MusicSource.NETEASE) { _, _ -> }
         target.release { it.commands += "pause" }
+        assertTrue(netease.commands.isEmpty())
+        target.release(includeCurrent = true) { it.commands += "pause" }
         target.command(false) { it.commands += "previous" }
         target.command(true) { it.commands += "play" }
         target.bind(sessions.reversed(), MusicSource.NETEASE) { _, _ -> }
         target.command(true) { it.commands += "next" }
         repeat(2) { target.release { it.commands += "pause" } }
-        assertEquals(listOf("play", "next", "pause"), netease.commands)
+        assertEquals(listOf("pause", "play", "next", "pause"), netease.commands)
         assertTrue(qq.commands.isEmpty())
 
         target.bind(sessions, MusicSource.QQ) { _, _ -> }
@@ -36,6 +38,19 @@ class ExternalMusicTargetTest {
 
         target.bind(listOf(netease), MusicSource.QQ) { _, _ -> }
         target.command(true) { fail("Missing QQ session should disable command") }
+        assertNull(target.current)
+    }
+
+    @Test fun kugouConceptUsesOnlyItsOwnPlayer() {
+        val source = MusicSource.entries.single { it.label == "酷狗概念版" }
+        val standard = Player("com.kugou.android", 1)
+        val concept = Player("com.kugou.android.lite", 2)
+        val target = MusicSessionTarget<Player>({ it.app }, { it.token })
+        target.bind(listOf(standard, concept), source) { _, _ -> }
+        target.command(true) { it.commands += "next" }
+        assertEquals(listOf("next"), concept.commands)
+        assertTrue(standard.commands.isEmpty())
+        target.bind(listOf(standard), source) { _, _ -> }
         assertNull(target.current)
     }
 

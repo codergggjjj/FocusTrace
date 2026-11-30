@@ -39,6 +39,25 @@ class TaskOrderTest {
         }
     }
 
+    @Test fun studyGoalMigrationKeepsExistingTaskAndItsProgress() {
+        val name = "task-goal-migration"
+        migration.createDatabase(name, 9).apply {
+            execSQL("INSERT INTO tasks (id,title,targetMinutes,completed,repeatType,createdAt,updatedAt,sortOrder) VALUES (7,'课程',25,0,'NONE',1,2,-5)")
+            execSQL("INSERT INTO focus_sessions (taskId,type,startTime,endTime,plannedSeconds,focusSeconds,distractionCount,distractionSeconds,status) VALUES (7,0,0,600000,1500,600,0,0,4)")
+            close()
+        }
+        migration.runMigrationsAndValidate(name, 10, true, FocusTraceDatabase.Migration9To10).use { db ->
+            db.query("SELECT title,targetMinutes,sortOrder,studyGoalMinutes,focusSeconds FROM tasks JOIN focus_sessions ON tasks.id=taskId WHERE tasks.id=7").use {
+                assertTrue(it.moveToFirst())
+                assertEquals("课程", it.getString(0))
+                assertEquals(25, it.getInt(1))
+                assertEquals(-5L, it.getLong(2))
+                assertEquals(0, it.getInt(3))
+                assertEquals(600L, it.getLong(4))
+            }
+        }
+    }
+
     @Test fun movesPendingTasksPersistsOrderAndPreservesStaleEdits() = runBlocking<Unit> {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val name = "task-order-test-${System.nanoTime()}"

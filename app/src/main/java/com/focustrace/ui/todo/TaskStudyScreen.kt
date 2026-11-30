@@ -18,6 +18,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.focustrace.data.local.entity.FocusSessionEntity
 import com.focustrace.statistics.StatisticsPeriod
+import com.focustrace.statistics.LearningGoalProgress
+import com.focustrace.ui.components.learningGoalDuration
 import com.focustrace.ui.components.LoadState
 import com.focustrace.ui.components.TraceCard
 import com.focustrace.ui.components.DeleteFocusRecordButton
@@ -84,6 +86,13 @@ fun TaskStudyScreen(viewModel: TaskStudyViewModel, onBack: () -> Unit, onReport:
                                         color = MaterialTheme.colorScheme.onPrimaryContainer)
                                     Text(compactDuration(summary.focusSeconds), Modifier.testTag("task-study-total"),
                                         style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                    if (task.studyGoalMinutes > 0) {
+                                        val goal = LearningGoalProgress(task.studyGoalMinutes, summary.focusSeconds)
+                                        LinearProgressIndicator(progress = { goal.fraction }, modifier = Modifier.fillMaxWidth())
+                                        val status = if (goal.reached) "已达标" else "还差 ${learningGoalDuration(goal.remainingSeconds)}"
+                                        Text("目标 ${learningGoalDuration(goal.targetSeconds)} · $status",
+                                            style = MaterialTheme.typography.bodyMedium)
+                                    }
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         StudyMetric("专注次数", "${summary.sessions.size} 次", Modifier.weight(1f), "task-study-count")
                                         StudyMetric("学习天数", "${summary.recordsByDay.size} 天", Modifier.weight(1f))

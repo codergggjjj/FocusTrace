@@ -29,6 +29,12 @@ class FocusViewModel(private val container: AppContainer) : ViewModel() {
 
     fun refreshExternalAudio() = externalMusic.refresh()
 
+    fun playLocalTrack(id: String) = container.focusAudioPlayer.playTrack(id)
+
+    fun selectExternalTrack(id: Long) = externalMusic.selectQueueItem(id)
+
+    fun selectMusicSource(source: MusicSource) = externalMusic.select(source, pauseCurrentPlayback = true)
+
     fun toggleAudio() {
         if (externalAudioState.value.source == MusicSource.LOCAL) container.focusAudioPlayer.toggle()
         else externalMusic.toggle()

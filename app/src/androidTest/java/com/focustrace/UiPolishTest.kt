@@ -38,17 +38,19 @@ class UiPolishTest {
                 taskIds += db.taskDao().insert(TaskEntity(title = "阅读 · 为重要的事情留出专注时间", targetMinutes = 50, timerType = 1, createdAt = System.currentTimeMillis(), updatedAt = 1))
                 val start = LocalDate.now().atTime(9, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
                 sessionId = db.focusSessionDao().insert(FocusSessionEntity(taskId = taskIds.first(), type = 1, startTime = start,
-                    endTime = start + 8100000, plannedSeconds = 0, focusSeconds = 8100, status = 4, source = "MANUAL", taskTitleSnapshot = "学习操作系统"))
+                    endTime = start + 8100000, plannedSeconds = 0, focusSeconds = 8100, status = 4, source = "TIMER", taskTitleSnapshot = "学习操作系统"))
             }
             for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
-                runBlocking { repo.update(original.copy(darkMode = mode)) }
+                runBlocking { repo.update(original.copy(darkMode = mode, dailyGoalMinutes = 360, weeklyGoalMinutes = 1200)) }
                 compose.onAllNodesWithText("待办").onFirst().performClick()
                 compose.onNodeWithTag("todo-list").performScrollToIndex(0)
-                compose.onNodeWithText("待办概览").assertIsDisplayed()
-                compose.onNodeWithText("2h 15m").assertIsDisplayed()
+                compose.onNodeWithText("今日学习目标").assertIsDisplayed()
+                compose.onNodeWithTag("home-daily-progress").assertTextEquals("2 小时 15 分")
+                compose.waitUntil(5_000) { compose.onAllNodesWithText("专注报告").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText("专注报告").assertIsDisplayed()
                 compose.onNodeWithTag("todo-filter-pending").assertIsSelected()
                 compose.onNodeWithContentDescription("创建待办").assertIsDisplayed()
-                compose.onNodeWithTag("todo-list").performScrollToNode(hasTestTag("start-task-${taskIds.first()}"))
+                // The compact overview keeps the first tasks actionable on the initial viewport.
                 compose.onNodeWithTag("start-task-${taskIds.first()}").assertIsDisplayed()
                 capture("todo-${mode.name}")
                 compose.onNodeWithText("学习操作系统").performClick()

@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
+import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Build
@@ -25,14 +26,22 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
 enum class MusicSource(val label: String, val packageName: String?) {
-    LOCAL("本地音乐", null), NETEASE("网易云音乐", "com.netease.cloudmusic"), QQ("QQ音乐", "com.tencent.qqmusic")
+    LOCAL("本地音乐", null),
+    NETEASE("网易云音乐", "com.netease.cloudmusic"),
+    QQ("QQ音乐", "com.tencent.qqmusic"),
+    KUGOU_CONCEPT("酷狗概念版", "com.kugou.android.lite")
 }
+
+data class ExternalMusicTrack(val id: Long, val title: String, val subtitle: String?)
 
 data class ExternalMusicState(
     val source: MusicSource = MusicSource.LOCAL,
     val installed: Boolean = false, val granted: Boolean = false, val connected: Boolean = false,
     val playing: Boolean = false, val title: String? = null, val artist: String? = null,
-    val canToggle: Boolean = false, val canPrevious: Boolean = false, val canNext: Boolean = false
+    val canToggle: Boolean = false, val canPrevious: Boolean = false, val canNext: Boolean = false,
+    val queue: List<ExternalMusicTrack> = emptyList(),
+    val activeQueueItemId: Long? = null,
+    val canSelectQueueItem: Boolean = false
 )
 
 class MusicSessionListener : NotificationListenerService() {
@@ -70,8 +79,8 @@ internal class MusicSessionTarget<T>(private val packageOf: (T) -> String, priva
         owned = selected
     }
 
-    fun release(pause: (T) -> Unit) {
-        val selected = owned ?: return
+    fun release(includeCurrent: Boolean = false, pause: (T) -> Unit) {
+        val selected = owned ?: current.takeIf { includeCurrent } ?: return
         owned = null
         pause(selected)
     }
@@ -102,6 +111,7 @@ class ExternalMusicController(
         override fun onSessionDestroyed() = refresh()
         override fun onMetadataChanged(metadata: MediaMetadata?) = publish()
         override fun onPlaybackStateChanged(state: PlaybackState?) = publish()
+        override fun onQueueChanged(queue: MutableList<MediaSession.QueueItem>?) = publish(readQueue(queue))
     }
 
     init {
@@ -125,9 +135,9 @@ class ExternalMusicController(
         refresh()
     }
 
-    fun select(value: MusicSource) {
+    fun select(value: MusicSource, pauseCurrentPlayback: Boolean = false) {
         if (value == source) return
-        release()
+        release(includeCurrent = pauseCurrentPlayback && state.value.playing)
         stopLocal()
         source = value
         prefs.edit().putString("source", value.name).apply()
@@ -153,7 +163,7 @@ class ExternalMusicController(
                 observing = true
             }
             bind(manager.getActiveSessions(component))
-            publish()
+            publish(readQueue(target.current?.queue))
         } catch (_: SecurityException) { disconnect() }
     }
 
@@ -173,7 +183,14 @@ class ExternalMusicController(
         }
     }
 
-    private fun publish() {
+    private fun readQueue(queue: List<MediaSession.QueueItem>?): List<ExternalMusicTrack> =
+        queue.orEmpty().distinctBy { it.queueId }.map { item ->
+            val description = item.description
+            ExternalMusicTrack(item.queueId, description.title?.toString()?.takeIf { it.isNotBlank() } ?: "未命名曲目",
+                description.subtitle?.toString()?.takeIf { it.isNotBlank() })
+        }
+
+    private fun publish(queue: List<ExternalMusicTrack> = state.value.queue) {
         val controller = target.current ?: return
         val playback = controller.playbackState
         val actions = playback?.actions ?: 0L
@@ -184,7 +201,9 @@ class ExternalMusicController(
         mutableState.value = state.value.copy(connected = true, playing = playing,
             title = metadata?.description?.title?.toString(), artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST),
             canToggle = focusId != null && toggleAction(playing, actions) != 0L,
-            canPrevious = supports(PlaybackState.ACTION_SKIP_TO_PREVIOUS), canNext = supports(PlaybackState.ACTION_SKIP_TO_NEXT))
+            canPrevious = supports(PlaybackState.ACTION_SKIP_TO_PREVIOUS), canNext = supports(PlaybackState.ACTION_SKIP_TO_NEXT),
+            queue = queue, activeQueueItemId = playback?.activeQueueItemId,
+            canSelectQueueItem = supports(PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM))
     }
 
     fun toggle() = control({ it.canToggle }) { controller ->
@@ -197,6 +216,13 @@ class ExternalMusicController(
     }
     fun previous() = control({ it.canPrevious }) { it.transportControls.skipToPrevious() }
     fun next() = control({ it.canNext }) { it.transportControls.skipToNext() }
+
+    fun selectQueueItem(id: Long) {
+        val token = target.current?.sessionToken ?: return
+        control({ it.canSelectQueueItem && target.current?.sessionToken == token && it.queue.any { item -> item.id == id } }) {
+            it.transportControls.skipToQueueItem(id)
+        }
+    }
 
     private fun toggleKey(controller: MediaController) {
         controller.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
@@ -213,7 +239,7 @@ class ExternalMusicController(
         } catch (_: SecurityException) { disconnect() }
     }
 
-    internal fun release() = target.release pauseOwned@{ controller ->
+    internal fun release(includeCurrent: Boolean = false) = target.release(includeCurrent) pauseOwned@{ controller ->
         try {
             if (hasAccess()) {
                 val playback = controller.playbackState ?: return@pauseOwned

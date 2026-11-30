@@ -5,6 +5,10 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import java.io.IOException
+import java.time.LocalDate
+import com.focustrace.statistics.StatisticsPeriod
+import com.focustrace.statistics.statisticsRange
+import java.time.ZoneId
 import kotlin.random.Random
 private val Context.settingsStore by preferencesDataStore(name = "settings")
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
@@ -49,6 +53,8 @@ class SettingsDataStore(context: Context) {
         val backgroundSessionImage = stringPreferencesKey("focus_background_session_image")
         val dailyGoal = intPreferencesKey("daily_goal_minutes")
         val weeklyGoal = intPreferencesKey("weekly_goal_minutes")
+        val dailyGoalCelebration = longPreferencesKey("daily_goal_celebration_day")
+        val weeklyGoalCelebration = longPreferencesKey("weekly_goal_celebration_start")
     }
     val settings = store.data.catch { if (it is IOException) emit(emptyPreferences()) else throw it }.map { p ->
         UserSettings(p[Keys.pomodoro] ?: 25, p[Keys.rest] ?: 5, p[Keys.threshold] ?: 3,
@@ -94,6 +100,25 @@ class SettingsDataStore(context: Context) {
             p[Keys.dailyGoal] = daily
             p[Keys.weeklyGoal] = weekly
         }
+    }
+    internal suspend fun claimGoalCelebration(period: StatisticsPeriod, start: LocalDate, targetMinutes: Int): Boolean {
+        val (targetKey, celebrationKey) = when (period) {
+            StatisticsPeriod.DAY -> Keys.dailyGoal to Keys.dailyGoalCelebration
+            StatisticsPeriod.WEEK -> Keys.weeklyGoal to Keys.weeklyGoalCelebration
+            else -> return false
+        }
+        var claimed = false
+        store.edit { preferences ->
+            val zone = ZoneId.systemDefault()
+            val epoch = start.toEpochDay()
+            if (targetMinutes > 0 && preferences[targetKey] == targetMinutes &&
+                statisticsRange(LocalDate.now(zone), period, zone).start == start &&
+                epoch > (preferences[celebrationKey] ?: Long.MIN_VALUE)) {
+                preferences[celebrationKey] = epoch
+                claimed = true
+            }
+        }
+        return claimed
     }
     suspend fun imageForSession(sessionId: Long): String {
         var image = FocusBackgrounds.LAKE
