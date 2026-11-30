@@ -18,7 +18,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.focustrace.data.datastore.ThemeMode
 import com.focustrace.ui.components.*
 
 @Composable
@@ -27,6 +26,7 @@ fun ProfileScreen(viewModel: SettingsViewModel, musicViewModel: MusicLibraryView
     var editingMusic by rememberSaveable { mutableStateOf(false) }
     if (editingMusic && musicViewModel != null) MusicLibraryDialog(musicViewModel) { editingMusic = false }
     var editing by rememberSaveable { mutableStateOf(false) }
+    var editingTheme by rememberSaveable { mutableStateOf(false) }
     var editingBackground by rememberSaveable { mutableStateOf(false) }
     var showingBackup by rememberSaveable { mutableStateOf(false) }
     var editingGoals by rememberSaveable { mutableStateOf(false) }
@@ -45,7 +45,12 @@ fun ProfileScreen(viewModel: SettingsViewModel, musicViewModel: MusicLibraryView
         if (uri != null) viewModel.inspectBackup(uri)
     }
     if (editing && loaded != null) SettingsEditor(loaded, busy, error,
-        onDismiss = { editing = false }, onSave = { value -> viewModel.save(value) { editing = false } })
+        onDismiss = { editing = false }, onThemeChange = viewModel::chooseTheme,
+        onSave = { value -> viewModel.save(value) { editing = false } })
+    if (editingTheme && loaded != null) ThemePicker(loaded.darkMode, busy, error, viewModel::chooseTheme) {
+        editingTheme = false
+        viewModel.clearError()
+    }
     if (editingGoals && loaded != null) LearningGoalsEditor(loaded.dailyGoalMinutes, loaded.weeklyGoalMinutes, busy, error,
         onDismiss = { editingGoals = false },
         onSave = { daily, weekly -> viewModel.saveLearningGoals(daily, weekly) { editingGoals = false } })
@@ -96,9 +101,10 @@ fun ProfileScreen(viewModel: SettingsViewModel, musicViewModel: MusicLibraryView
             }
             Column {
                 SettingsSection("外观")
-                SettingRow(Icons.Outlined.Palette, "主题", when (settings.darkMode) {
-                    ThemeMode.SYSTEM -> "跟随系统"; ThemeMode.LIGHT -> "浅色"; ThemeMode.DARK -> "深色"
-                }, !busy) { editing = true }
+                SettingRow(Icons.Outlined.Palette, "主题", settings.darkMode.label, !busy) {
+                    viewModel.clearError()
+                    editingTheme = true
+                }
                 SettingsDivider()
                 SettingRow(Icons.Outlined.Image, "专注背景", when {
                     !settings.focusBackgroundEnabled -> "已关闭"
@@ -117,7 +123,7 @@ fun ProfileScreen(viewModel: SettingsViewModel, musicViewModel: MusicLibraryView
                     showingBackup = true
                 }
             }
-            if (!editing) error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (!editing && !editingTheme) error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
         Column {
             SettingsSection("应用")

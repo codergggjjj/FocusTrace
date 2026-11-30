@@ -23,11 +23,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.focustrace.statistics.*
 import com.focustrace.ui.components.*
+import com.focustrace.ui.theme.LocalWarmJournal
 import java.time.*
 
 @Composable
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 fun StatisticsScreen(viewModel: StatisticsViewModel, onReport: (Long) -> Unit) {
+    val warm = LocalWarmJournal.current
+    val colors = MaterialTheme.colorScheme
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
     val heatmap by viewModel.heatmap.collectAsStateWithLifecycle()
@@ -84,7 +87,7 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, onReport: (Long) -> Unit) {
         text = { Text("只有严格超过 5 分钟的已结束专注才会生成记录并计入统计。") },
         confirmButton = { TextButton(onClick = { showRules = false }) { Text("知道了") } })
     LazyColumn(Modifier.fillMaxSize()
-        .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = .42f))
+        .background(if (warm) colors.background else colors.secondaryContainer.copy(alpha = .42f))
         .testTag("statistics-list"), state = listState,
         contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -98,15 +101,21 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, onReport: (Long) -> Unit) {
             }
         }
         item(key = "period", contentType = "period") {
-            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
+            TraceSurface {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("统计范围", style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val periodColors = if (warm) SegmentedButtonDefaults.colors(
+                        activeContainerColor = colors.primaryContainer, activeContentColor = colors.onPrimaryContainer,
+                        inactiveContainerColor = colors.surfaceVariant, inactiveContentColor = colors.onSurfaceVariant,
+                        activeBorderColor = colors.outlineVariant, inactiveBorderColor = colors.outlineVariant
+                    ) else SegmentedButtonDefaults.colors(
+                        activeContainerColor = colors.primaryContainer, activeContentColor = colors.onPrimaryContainer
+                    )
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                         StatisticsPeriod.entries.forEachIndexed { index, period ->
                             SegmentedButton(selected = selection.period == period,
-                                colors = SegmentedButtonDefaults.colors(activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer),
+                                colors = periodColors,
                                 shape = SegmentedButtonDefaults.itemShape(index, StatisticsPeriod.entries.size), icon = {},
                                 onClick = { viewModel.choose(period) }) { Text(period.label) }
                         }
@@ -116,8 +125,7 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, onReport: (Long) -> Unit) {
                             IconButton(onClick = { viewModel.shift(-1) }) {
                                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "上一${selection.period.unit}")
                             }
-                            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically) {
+                            FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.Center) {
                                 Text(when (selection.period) {
                                     StatisticsPeriod.DAY -> selection.range.start.toString()
                                     StatisticsPeriod.MONTH -> "${selection.range.start.year} 年 ${selection.range.start.monthValue} 月"
@@ -127,8 +135,9 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, onReport: (Long) -> Unit) {
                                         "${selection.range.start.monthValue}/${selection.range.start.dayOfMonth} - ${end.monthValue}/${end.dayOfMonth}"
                                     }
                                 }, style = MaterialTheme.typography.titleSmall,
-                                    modifier = Modifier.testTag("statistics-range"))
-                                TextButton(onClick = { showDate = true }, contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier.align(Alignment.CenterVertically).testTag("statistics-range"))
+                                TextButton(onClick = { showDate = true }, modifier = Modifier.align(Alignment.CenterVertically),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
                                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) {
                                     Text(when (selection.period) {
                                         StatisticsPeriod.MONTH -> "选择月份"
@@ -209,19 +218,14 @@ private fun StatisticsTaskFilter(tasks: List<com.focustrace.data.local.entity.Ta
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             item(key = "all") {
-                FilterChip(selected = selectedTaskId == null, onClick = { onSelect(null) },
-                    label = { Text("全部") }, modifier = Modifier.testTag("statistics-filter-all"),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer), border = null)
+                TraceFilterChip(selected = selectedTaskId == null, onClick = { onSelect(null) },
+                    modifier = Modifier.testTag("statistics-filter-all")) { Text("全部") }
             }
             items(tasks, key = { it.id }, contentType = { "task-filter" }) { task ->
-                FilterChip(selected = selectedTaskId == task.id, onClick = { onSelect(task.id) },
-                    label = { Text(task.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    modifier = Modifier.widthIn(max = 180.dp).testTag("statistics-filter-${task.id}"),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer), border = null)
+                TraceFilterChip(selected = selectedTaskId == task.id, onClick = { onSelect(task.id) },
+                    modifier = Modifier.widthIn(max = 180.dp).testTag("statistics-filter-${task.id}")) {
+                    Text(task.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }

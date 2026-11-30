@@ -2,12 +2,14 @@ package com.focustrace.ui.todo
 
 import com.focustrace.focus.FocusStatus
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BarChart
@@ -20,6 +22,13 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -27,15 +36,22 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.focustrace.data.local.entity.TaskEntity
 import com.focustrace.ui.components.*
+import com.focustrace.ui.theme.LocalWarmJournal
 
 private val TodoPagePadding = 20.dp
 private val TodoCardSpacing = 10.dp
 private val TodoCardRadius = 20.dp
+private val WarmTodoCanvas = Color(0xFFFAF7F2)
+private val WarmTaskBorder = Color(0xFFE8E2D9)
+private val WarmTaskPaper = Brush.linearGradient(listOf(Color.White, Color(0xFFFDFBF7)))
+private val WarmTaskPlay = Brush.linearGradient(listOf(Color(0xFFD97706), Color(0xFFB45309)))
+private val WarmTaskAccent = listOf(Color(0xFF2D6A4F), Color(0xFF40916C), Color(0xFFD97706))
 
 private enum class TodoFilter { PENDING, COMPLETED }
 
 @Composable
 fun TodoScreen(viewModel: TodoViewModel, onReport: (Long) -> Unit, onStudy: (Long) -> Unit, onStarted: () -> Unit) {
+    val warm = LocalWarmJournal.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
@@ -60,9 +76,11 @@ fun TodoScreen(viewModel: TodoViewModel, onReport: (Long) -> Unit, onStudy: (Lon
     val onToggleTask = remember(viewModel) { { task: TaskEntity -> viewModel.toggle(task) } }
     val onStartTask = remember(viewModel, onStarted) { { id: Long -> viewModel.start(id, onStarted) } }
 
-    Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0), floatingActionButton = {
+    Scaffold(containerColor = if (warm) WarmTodoCanvas else MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0), floatingActionButton = {
         ExtendedFloatingActionButton(onClick = openNewTask, expanded = expandedFab,
             containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
+            shape = if (warm) CircleShape else FloatingActionButtonDefaults.extendedFabShape,
             icon = { Icon(Icons.Outlined.Add, contentDescription = "创建待办") }, text = { Text("新建待办") })
     }) { padding ->
         LazyColumn(state = listState,
@@ -71,7 +89,8 @@ fun TodoScreen(viewModel: TodoViewModel, onReport: (Long) -> Unit, onStudy: (Lon
             verticalArrangement = Arrangement.spacedBy(TodoCardSpacing)) {
             item(key = "header", contentType = "header") {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("待办", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+                    Text("待办", Modifier.weight(1f), style = if (warm) MaterialTheme.typography.headlineLarge
+                    else MaterialTheme.typography.headlineMedium)
                     readyData?.reportId?.let { id ->
                         TextButton(onClick = { onReport(id) }) {
                             Icon(Icons.Outlined.BarChart, null, Modifier.size(18.dp))
@@ -173,14 +192,10 @@ fun TodoScreen(viewModel: TodoViewModel, onReport: (Long) -> Unit, onStudy: (Lon
 @Composable
 private fun TodoFilters(selected: TodoFilter, pending: Int, completed: Int, modifier: Modifier = Modifier, onSelect: (TodoFilter) -> Unit) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(selected = selected == TodoFilter.PENDING, onClick = { onSelect(TodoFilter.PENDING) },
-            label = { Text("待完成 $pending") }, modifier = Modifier.testTag("todo-filter-pending"),
-            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer), border = null)
-        FilterChip(selected = selected == TodoFilter.COMPLETED, onClick = { onSelect(TodoFilter.COMPLETED) },
-            label = { Text("已完成 $completed") }, modifier = Modifier.testTag("todo-filter-completed"),
-            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer), border = null)
+        TraceFilterChip(selected = selected == TodoFilter.PENDING, onClick = { onSelect(TodoFilter.PENDING) },
+            modifier = Modifier.testTag("todo-filter-pending")) { Text("待完成 $pending") }
+        TraceFilterChip(selected = selected == TodoFilter.COMPLETED, onClick = { onSelect(TodoFilter.COMPLETED) },
+            modifier = Modifier.testTag("todo-filter-completed")) { Text("已完成 $completed") }
     }
 }
 
@@ -203,21 +218,30 @@ private fun TodoEmptyState(filter: TodoFilter, noTasks: Boolean, onAdd: () -> Un
 
 /** Stable callbacks and lazy keys preserve skipping for unchanged task rows. */
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun TaskCard(task: TaskEntity, todaySessions: Int, sessionStatus: Int?, busy: Boolean,
     onEdit: (Long) -> Unit, onToggle: (TaskEntity) -> Unit, onStart: (Long) -> Unit) {
+    val warm = LocalWarmJournal.current
+    val colors = MaterialTheme.colorScheme
     val statusLabel = when (sessionStatus) {
         FocusStatus.FOCUSING.code -> "专注中"
         FocusStatus.PAUSED.code -> "已暂停"
         FocusStatus.RESTING.code -> "休息中"
         else -> null
     }
+    val cardColor = when {
+        warm -> Color.Transparent
+        task.completed -> colors.surface.copy(alpha = .72f)
+        else -> colors.surface
+    }
     Card(Modifier.fillMaxWidth().clickable(enabled = !busy, onClickLabel = "编辑待办") { onEdit(task.id) },
-        shape = RoundedCornerShape(TodoCardRadius),
-        colors = CardDefaults.cardColors(containerColor = if (task.completed)
-            MaterialTheme.colorScheme.surface.copy(alpha = .72f) else MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .72f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)) {
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+        shape = RoundedCornerShape(if (warm) 16.dp else TodoCardRadius),
+        colors = CardDefaults.cardColors(containerColor = cardColor),
+        border = BorderStroke(1.dp, if (warm) WarmTaskBorder else colors.outlineVariant.copy(alpha = .72f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (warm) 1.dp else 0.dp)) {
+        val paper = if (warm) Modifier.warmTaskPaper(task.completed) else Modifier
+        Row(paper.padding(horizontal = if (warm) 12.dp else 10.dp, vertical = if (warm) 12.dp else 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Checkbox(modifier = Modifier.testTag("complete-task-${task.id}"), checked = task.completed,
                 onCheckedChange = { onToggle(task) }, enabled = !busy)
@@ -236,19 +260,53 @@ private fun TaskCard(task: TaskEntity, todaySessions: Int, sessionStatus: Int?, 
                     todaySessions > 0 -> "今日专注 $todaySessions 次"
                     else -> "尚未开始"
                 }
-                Text(if (statusLabel != null && !task.completed) "$progress · $mode" else "$mode · $progress", style = MaterialTheme.typography.bodySmall,
-                    color = if (statusLabel != null && !task.completed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                if (warm) FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val timer = if (task.timerType == 1) "正向计时" else "番茄钟"
+                    TaskMeta(timer, Color(0xFFFFFBEB), colors.onSecondaryContainer, Color(0xFFFDE68A))
+                    if (task.timerType == 0) TaskMeta("${task.targetMinutes} 分钟",
+                        Color(0xFFF5F1EA), colors.onSurfaceVariant, WarmTaskBorder)
+                    TaskMeta(progress, Color(0xFFECFDF5), colors.onTertiaryContainer, Color(0xFFB7E9D2))
+                } else Text(if (statusLabel != null && !task.completed) "$progress · $mode" else "$mode · $progress",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (statusLabel != null && !task.completed) colors.primary else colors.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (!task.completed) {
                 if (statusLabel != null) FilledTonalIconButton(onClick = { onStart(task.id) }, enabled = !busy,
                     modifier = Modifier.size(44.dp).testTag("start-task-${task.id}")) {
                     Icon(Icons.Outlined.Timer, contentDescription = "返回计时：${task.title}，$statusLabel")
-                } else FilledIconButton(onClick = { onStart(task.id) }, enabled = !busy,
-                    modifier = Modifier.size(44.dp).testTag("start-task-${task.id}")) {
-                    Icon(Icons.Outlined.PlayArrow, contentDescription = "开始专注：${task.title}")
+                } else {
+                    val shape = if (warm) RoundedCornerShape(16.dp) else CircleShape
+                    val accent = if (warm && !busy) Modifier.clip(shape).background(WarmTaskPlay) else Modifier
+                    FilledIconButton(onClick = { onStart(task.id) }, enabled = !busy, shape = shape,
+                        colors = if (warm) IconButtonDefaults.filledIconButtonColors(
+                            containerColor = Color.Transparent, contentColor = colors.onSecondary)
+                        else IconButtonDefaults.filledIconButtonColors(),
+                        modifier = Modifier.size(if (warm) 48.dp else 44.dp).then(accent).testTag("start-task-${task.id}")) {
+                        Icon(Icons.Outlined.PlayArrow, contentDescription = "开始专注：${task.title}")
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TaskMeta(value: String, background: Color, ink: Color, border: Color) {
+    Surface(shape = RoundedCornerShape(6.dp), color = background, contentColor = ink, border = BorderStroke(1.dp, border)) {
+        Text(value, Modifier.padding(horizontal = 7.dp, vertical = 3.dp), style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+private fun Modifier.warmTaskPaper(completed: Boolean) = drawWithCache {
+    val inset = 12.dp.toPx()
+    val width = 4.dp.toPx()
+    val height = (size.height - inset * 2).coerceAtLeast(0f)
+    val accent = Brush.verticalGradient(WarmTaskAccent, startY = inset, endY = inset + height)
+    onDrawBehind {
+        drawRect(WarmTaskPaper)
+        drawRoundRect(accent, topLeft = Offset(0f, inset), size = Size(width, height),
+            cornerRadius = CornerRadius(width / 2), alpha = if (completed) .35f else .85f)
     }
 }

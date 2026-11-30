@@ -34,9 +34,9 @@ class LearningGoalsUiTest {
             compose.onNodeWithTag("todo-list").performScrollToNode(hasText("编辑目标"))
             compose.onNodeWithText("编辑目标").performClick()
             compose.onNodeWithTag("goal-daily-enabled").performClick()
-            compose.onNodeWithText("每日目标（分钟）").performTextReplacement(daily.toString())
+            chooseDuration("daily", daily)
             compose.onNodeWithTag("goal-weekly-enabled").performScrollTo().performClick()
-            compose.onNodeWithText("每周目标（分钟）").performTextReplacement(weekly.toString())
+            chooseDuration("weekly", weekly)
             compose.onNodeWithText("保存目标").performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithTag("home-daily-target").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("今日达成").assertDoesNotExist()
@@ -72,19 +72,23 @@ class LearningGoalsUiTest {
             compose.onNodeWithText("我的").performClick()
             compose.onNodeWithText("学习目标").performScrollTo().performClick()
             compose.onNodeWithTag("goal-daily-enabled").performClick()
-            compose.onNodeWithText("每日目标（分钟）").performTextReplacement("0")
+            chooseDuration("daily", 0)
             compose.onNodeWithText("保存目标").assertIsNotEnabled()
-            compose.onNodeWithText("每日目标（分钟）").performTextReplacement("120")
+            chooseDuration("daily", 150)
+            selectPart("daily", "hour", 24)
+            compose.onNodeWithTag("goal-daily-minute").assertTextContains("00").assertIsNotEnabled()
+            chooseDuration("daily", 150)
             compose.onNodeWithTag("goal-weekly-enabled").performScrollTo().performClick()
-            compose.onNodeWithText("每周目标（分钟）").performTextReplacement("600")
+            chooseDuration("weekly", 1215)
             compose.activityRule.scenario.recreate()
-            compose.onNodeWithText("每周目标（分钟）").assertTextContains("600")
+            compose.onNodeWithTag("goal-weekly-hour").assertTextContains("20")
+            compose.onNodeWithTag("goal-weekly-minute").assertTextContains("15")
             compose.onNodeWithText("保存目标").performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithTag("learning-goals-editor").fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithText("统计").performClick()
             compose.onNodeWithTag("statistics-list").performScrollToNode(hasTestTag("learning-goals-section"))
-            compose.onNodeWithTag("goal-daily-target").assertTextEquals("目标 2 小时")
-            compose.onNodeWithTag("goal-weekly-target").assertTextEquals("目标 10 小时")
+            compose.onNodeWithTag("goal-daily-target").assertTextEquals("目标 2 小时 30 分")
+            compose.onNodeWithTag("goal-weekly-target").assertTextEquals("目标 20 小时 15 分")
             fun progressText() = compose.onNodeWithTag("goal-daily-progress").fetchSemanticsNode()
                 .config[SemanticsProperties.Text].joinToString { it.text }
             val before = progressText()
@@ -108,18 +112,30 @@ class LearningGoalsUiTest {
             runBlocking { container.focusRepository.deleteRecord(recordId) }
             compose.waitUntil(5000) { progressText() != before }
             compose.activityRule.scenario.recreate()
-            compose.onNodeWithTag("goal-daily-target").assertTextEquals("目标 2 小时")
+            compose.onNodeWithTag("goal-daily-target").assertTextEquals("目标 2 小时 30 分")
             compose.onNodeWithTag("learning-goals-edit").performClick()
             compose.onNodeWithTag("goal-daily-enabled").performClick()
             compose.onNodeWithText("保存目标").performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithTag("learning-goals-editor").fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithTag("goal-daily-progress").assertTextEquals("未开启")
-            compose.onNodeWithTag("goal-weekly-target").assertTextEquals("目标 10 小时")
+            compose.onNodeWithTag("goal-weekly-target").assertTextEquals("目标 20 小时 15 分")
         } finally {
             runBlocking {
                 container.settingsRepository.update(original)
                 container.database.focusSessionDao().getSession(recordId)?.let { container.database.focusSessionDao().delete(it) }
             }
         }
+    }
+
+    private fun chooseDuration(period: String, minutes: Int) {
+        selectPart(period, "hour", minutes / 60)
+        val maxHours = if (period == "daily") 24 else 168
+        if (minutes / 60 < maxHours) selectPart(period, "minute", minutes % 60)
+    }
+
+    private fun selectPart(period: String, part: String, value: Int) {
+        val tag = "goal-$period-$part"
+        compose.onNodeWithTag(tag).performScrollTo().performClick()
+        compose.onNodeWithTag("$tag-option-$value").performScrollTo().performClick()
     }
 }

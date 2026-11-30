@@ -44,7 +44,8 @@ fun FocusHeatmap(summary: StatisticsSummary, selectedDate: LocalDate?, onSelectD
         modifier = Modifier.testTag("focus-heatmap")) {
         Row(Modifier.fillMaxWidth()) { listOf("一", "二", "三", "四", "五", "六", "日").forEach {
             Text(it, Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Normal,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         } }
         val rows = (blanks + summary.days.size + 6) / 7
         repeat(rows) { week ->
@@ -100,9 +101,9 @@ fun FocusHeatmap(summary: StatisticsSummary, selectedDate: LocalDate?, onSelectD
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("少", style = MaterialTheme.typography.bodySmall)
+            Text("少", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             colors.forEach { Box(Modifier.size(16.dp).background(it, RoundedCornerShape(3.dp))) }
-            Text("多", style = MaterialTheme.typography.bodySmall)
+            Text("多", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Text("点击日期切换到当天统计", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)

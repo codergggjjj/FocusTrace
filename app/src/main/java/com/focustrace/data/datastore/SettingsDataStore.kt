@@ -11,7 +11,7 @@ import com.focustrace.statistics.statisticsRange
 import java.time.ZoneId
 import kotlin.random.Random
 private val Context.settingsStore by preferencesDataStore(name = "settings")
-enum class ThemeMode { SYSTEM, LIGHT, DARK }
+enum class ThemeMode { SYSTEM, LIGHT, DARK, WARM_JOURNAL }
 const val MAX_DAILY_GOAL_MINUTES = 1440
 const val MAX_WEEKLY_GOAL_MINUTES = 10080
 fun validateLearningGoalMinutes(daily: Int, weekly: Int) {
@@ -70,6 +70,9 @@ class SettingsDataStore(context: Context) {
     suspend fun setDistractionThreshold(seconds: Int) {
         require(seconds in 0..86400)
         store.edit { it[Keys.threshold] = seconds }
+    }
+    suspend fun setTheme(mode: ThemeMode) {
+        store.edit { it[Keys.theme] = mode.name }
     }
     suspend fun update(value: UserSettings) {
         validateLearningGoalMinutes(value.dailyGoalMinutes, value.weeklyGoalMinutes)

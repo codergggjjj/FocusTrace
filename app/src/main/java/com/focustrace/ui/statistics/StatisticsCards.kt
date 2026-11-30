@@ -16,12 +16,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.focustrace.focus.formatDuration
 import com.focustrace.statistics.*
+import com.focustrace.ui.components.TraceSurface
+import com.focustrace.ui.components.highlightMetricDigits
+import com.focustrace.ui.theme.LocalWarmJournal
 import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
@@ -52,15 +57,20 @@ internal fun StudyOverview(current: StatisticsSummary, previous: StatisticsSumma
     val elapsedDays = current.days.count { it.date <= today }.coerceAtLeast(1)
     val averageDay = totals.focusSeconds / elapsedDays
     val averageSession = if (totals.sessions == 0) 0 else totals.focusSeconds / totals.sessions
-    Card(shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier.fillMaxWidth()) {
+    val colors = MaterialTheme.colorScheme
+    val duration = remember(totals.focusSeconds, colors.primary) {
+        highlightMetricDigits(compactDuration(totals.focusSeconds), SpanStyle(
+            color = colors.primary, fontSize = 36.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"
+        ))
+    }
+    TraceSurface {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("累计学习时间", style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(compactDuration(totals.focusSeconds), style = MaterialTheme.typography.displaySmall,
-                    fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary,
+                Text(duration,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 44.sp),
+                    color = colors.onSurfaceVariant,
                     modifier = Modifier.testTag("study-total").semantics {
                         contentDescription = "累计学习时间：${formatDuration(totals.focusSeconds)}"
                     })
@@ -74,8 +84,8 @@ internal fun StudyOverview(current: StatisticsSummary, previous: StatisticsSumma
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OverviewNumber(compactDuration(averageDay), "日均专注", Modifier.weight(1f), compact = true)
-                OverviewNumber(compactDuration(averageSession), "单次平均", Modifier.weight(1f), compact = true)
+                OverviewNumber(compactDuration(averageDay), "日均专注", Modifier.weight(1f))
+                OverviewNumber(compactDuration(averageSession), "单次平均", Modifier.weight(1f))
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = onRecords, modifier = Modifier.weight(1f),
@@ -92,12 +102,18 @@ internal fun StudyOverview(current: StatisticsSummary, previous: StatisticsSumma
 }
 
 @Composable
-private fun OverviewNumber(value: String, label: String, modifier: Modifier, compact: Boolean = false) {
+private fun OverviewNumber(value: String, label: String, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val metric = remember(value, colors.onSurface) {
+        highlightMetricDigits(value, SpanStyle(
+            color = colors.onSurface, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"
+        ))
+    }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(value, style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(metric, style = MaterialTheme.typography.bodySmall.copy(lineHeight = 26.sp),
+            color = colors.onSurfaceVariant)
         Text(label, style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+            color = colors.onSurfaceVariant)
     }
 }
 
@@ -171,14 +187,13 @@ private fun TrendBar(point: TrendPoint, maximum: Long, selected: Boolean, onClic
     Column(Modifier.width(42.dp).clickable(onClick = onClick).semantics {
         contentDescription = "${point.fullLabel}，${formatDuration(point.seconds)}"
     }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(if (point.seconds == 0L) "" else if (point.seconds < 60) "<1" else "${point.seconds / 60}",
-            style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        ChartLabel(if (point.seconds == 0L) "" else if (point.seconds < 60) "<1" else "${point.seconds / 60}")
         Box(Modifier.height(88.dp).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
             Box(Modifier.width(20.dp)
                 .height((88f * point.seconds.toFloat() / maximum).coerceAtLeast(if (point.seconds > 0) 4f else 0f).dp)
                 .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp)).background(color))
         }
-        Text(point.shortLabel, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        ChartLabel(point.shortLabel)
     }
 }
 
@@ -200,8 +215,7 @@ private fun CompactHourBars(points: List<TrendPoint>, maximum: Long, selected: I
                         .height((80f * point.seconds.toFloat() / maximum).coerceAtLeast(if (point.seconds > 0) 3f else 0f).dp)
                         .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)).background(color))
                 }
-                if (index % 2 == 0) Text("$index", modifier = Modifier.requiredWidth(24.dp),
-                    style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center, maxLines = 1)
+                if (index % 2 == 0) ChartLabel("$index", Modifier.requiredWidth(24.dp))
                 else Spacer(Modifier.height(16.dp))
             }
         }
@@ -209,9 +223,18 @@ private fun CompactHourBars(points: List<TrendPoint>, maximum: Long, selected: I
 }
 
 @Composable
+private fun ChartLabel(value: String, modifier: Modifier = Modifier) {
+    Text(value, modifier, style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Normal, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center, maxLines = 1)
+}
+
+@Composable
 internal fun TaskDistribution(summary: StatisticsSummary) {
     val total = summary.totals.focusSeconds.coerceAtLeast(1)
     var selected by remember(summary.range.start) { mutableStateOf<TaskFocusDistribution?>(null) }
+    val warm = LocalWarmJournal.current
+    val colors = MaterialTheme.colorScheme
     StatisticsSection("专注分布", "按待办") {
         if (summary.taskDistribution.isEmpty()) EmptyChart("暂无待办分布")
         else summary.taskDistribution.take(6).forEachIndexed { index, item ->
@@ -228,8 +251,12 @@ internal fun TaskDistribution(summary: StatisticsSummary) {
                 }
                 LinearProgressIndicator(progress = { ratio.coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                    color = if (index == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = .55f),
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant)
+                    color = when {
+                        index == 0 -> colors.primary
+                        warm && index == 1 -> colors.secondary
+                        else -> colors.primary.copy(alpha = .55f)
+                    },
+                    trackColor = colors.surfaceVariant)
             }
         }
     }
@@ -282,7 +309,7 @@ internal fun FocusRhythm(summary: StatisticsSummary) {
 internal fun HabitOverview(habits: HabitStatistics) {
     StatisticsSection("专注习惯", "长期坚持") {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            HabitMetric("${habits.currentStreak} 天", "连续专注", Modifier.weight(1f), emphasized = true)
+            HabitMetric("${habits.currentStreak} 天", "连续专注", Modifier.weight(1f))
             HabitMetric("${habits.longestStreak} 天", "最长连续", Modifier.weight(1f))
             HabitMetric("${habits.focusedDaysInMonth} / ${habits.monthDaysSoFar}", "本月专注", Modifier.weight(1f))
         }
@@ -290,21 +317,20 @@ internal fun HabitOverview(habits: HabitStatistics) {
 }
 
 @Composable
-private fun HabitMetric(value: String, label: String, modifier: Modifier, emphasized: Boolean = false) {
+private fun HabitMetric(value: String, label: String, modifier: Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(value, style = MaterialTheme.typography.titleLarge,
-            color = if (emphasized) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+        Text(value, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
         Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
 internal fun StatisticsSection(title: String, subtitle: String?, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface) {
+    TraceSurface(modifier) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Bottom) {
+                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f))
                 subtitle?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall,
@@ -320,7 +346,7 @@ internal fun StatisticsSection(title: String, subtitle: String?, modifier: Modif
 private fun SmallMetric(label: String, value: String, modifier: Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(value, style = MaterialTheme.typography.titleMedium)
     }
 }
 

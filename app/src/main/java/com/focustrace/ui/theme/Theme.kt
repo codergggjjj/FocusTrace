@@ -4,6 +4,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -38,6 +40,29 @@ private val DarkColors = darkColorScheme(
     surfaceTint = Color(0xFF20232D),
     outline = Color(0xFF8D96A9), outlineVariant = Color(0xFF3B4354)
 )
+private val WarmJournalColors = lightColorScheme(
+    primary = Color(0xFF24583F), onPrimary = Color.White,
+    primaryContainer = Color(0xFFDDF0E5), onPrimaryContainer = Color(0xFF183D2D),
+    secondary = Color(0xFFA65305), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFFFEBCB), onSecondaryContainer = Color(0xFF713600),
+    tertiary = Color(0xFF3A765C), onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFE4F0E7), onTertiaryContainer = Color(0xFF234F3D),
+    background = Color(0xFFFAF7F0), onBackground = Color(0xFF242821),
+    surface = Color(0xFFFFFDFA), onSurface = Color(0xFF242821),
+    surfaceVariant = Color(0xFFF1ECE2), onSurfaceVariant = Color(0xFF68645C),
+    surfaceTint = Color(0xFF24583F),
+    surfaceBright = Color(0xFFFFFDFA), surfaceDim = Color(0xFFE6DED0),
+    surfaceContainerLowest = Color(0xFFFFFEFC), surfaceContainerLow = Color(0xFFF9F6EF),
+    surfaceContainer = Color(0xFFF5F0E7), surfaceContainerHigh = Color(0xFFF0EBE0),
+    surfaceContainerHighest = Color(0xFFEAE4D8),
+    outline = Color(0xFF82796D), outlineVariant = Color(0xFFE5DDD1),
+    inverseSurface = Color(0xFF2E342D), inverseOnSurface = Color(0xFFF8F4EA),
+    inversePrimary = Color(0xFFB6DECA),
+    error = Color(0xFFBA1A1A), onError = Color.White
+)
+
+internal val LocalWarmJournal = staticCompositionLocalOf { false }
+
 private val FocusTypography = Typography(
     displaySmall = TextStyle(fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 40.sp),
     headlineLarge = TextStyle(fontWeight = FontWeight.Bold, fontSize = 28.sp, lineHeight = 36.sp),
@@ -52,8 +77,15 @@ private val FocusTypography = Typography(
 )
 @Composable
 fun FocusTraceTheme(mode: ThemeMode = ThemeMode.SYSTEM, content: @Composable () -> Unit) {
-    val dark = when (mode) { ThemeMode.SYSTEM -> isSystemInDarkTheme(); ThemeMode.LIGHT -> false; ThemeMode.DARK -> true }
-    MaterialTheme(colorScheme = if (dark) DarkColors else LightColors, typography = FocusTypography,
-        shapes = Shapes(small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(18.dp), large = RoundedCornerShape(20.dp), extraLarge = RoundedCornerShape(24.dp)),
-        content = content)
+    val colors = when (mode) {
+        ThemeMode.SYSTEM -> if (isSystemInDarkTheme()) DarkColors else LightColors
+        ThemeMode.LIGHT -> LightColors
+        ThemeMode.DARK -> DarkColors
+        ThemeMode.WARM_JOURNAL -> WarmJournalColors
+    }
+    CompositionLocalProvider(LocalWarmJournal provides (mode == ThemeMode.WARM_JOURNAL)) {
+        MaterialTheme(colorScheme = colors, typography = FocusTypography,
+            shapes = Shapes(small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(18.dp), large = RoundedCornerShape(20.dp), extraLarge = RoundedCornerShape(24.dp)),
+            content = content)
+    }
 }

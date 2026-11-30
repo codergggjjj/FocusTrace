@@ -1,5 +1,7 @@
 package com.focustrace.ui.studyroom
 
+import com.focustrace.ui.theme.LocalWarmJournal
+
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -388,15 +390,23 @@ private fun MemberCard(member: RoomMember, rank: Int) {
     val alignWithTask = Modifier.padding(start = textInset)
     val status = member.focus.status
     val colors = MaterialTheme.colorScheme
-    val (tone, symbol) = when (status) {
+    val warm = LocalWarmJournal.current
+    val (defaultTone, symbol) = when (status) {
         RoomStatus.FOCUSING -> Color(0xFF54AA99) to Icons.Outlined.FiberManualRecord
         RoomStatus.PAUSED -> Color(0xFFD3A756) to Icons.Outlined.Pause
         RoomStatus.RESTING -> Color(0xFF969AD1) to Icons.Outlined.Bedtime
         RoomStatus.IDLE -> Color(0xFF8299AE) to Icons.Outlined.RadioButtonUnchecked
         RoomStatus.DISTRACTED -> Color(0xFFBE8996) to Icons.Outlined.Schedule
     }
+    val tone = if (warm) when (status) {
+        RoomStatus.FOCUSING -> colors.primary
+        RoomStatus.PAUSED -> colors.secondary
+        RoomStatus.RESTING -> colors.tertiary
+        RoomStatus.IDLE -> colors.outline
+        RoomStatus.DISTRACTED -> colors.error
+    } else defaultTone
     val light = colors.surface.luminance() > .5f
-    val ink = if (light) Color(0xFF30698A) else Color(0xFFA3D8F4)
+    val ink = if (warm) colors.primary else if (light) Color(0xFF30698A) else Color(0xFFA3D8F4)
     val blush = colors.primary.copy(alpha = if (light) .10f else .16f).compositeOver(colors.surface)
     Row(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(blush, colors.surface)))
         .heightIn(min = 106.dp).padding(horizontal = 14.dp, vertical = 14.dp),
@@ -427,8 +437,8 @@ private fun MemberCard(member: RoomMember, rank: Int) {
                 Text("今日已专注", alignWithTask, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             } else {
                 Surface(shape = MaterialTheme.shapes.small,
-                    color = if (light) Color(0xFFF0E6FA) else Color(0xFF402F50),
-                    contentColor = if (light) Color(0xFF583673) else Color(0xFFEBD5FF)) {
+                    color = if (warm) colors.tertiaryContainer else if (light) Color(0xFFF0E6FA) else Color(0xFF402F50),
+                    contentColor = if (warm) colors.onTertiaryContainer else if (light) Color(0xFF583673) else Color(0xFFEBD5FF)) {
                     Text(member.focus.task ?: "自由专注", Modifier.padding(horizontal = textInset, vertical = 3.dp),
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.titleSmall.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold))

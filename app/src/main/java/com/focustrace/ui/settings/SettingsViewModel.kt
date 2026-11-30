@@ -7,6 +7,7 @@ import com.focustrace.data.repository.SettingsRepository
 import com.focustrace.data.repository.BackupRepository
 import com.focustrace.data.repository.BackupPreview
 import com.focustrace.data.datastore.UserSettings
+import com.focustrace.data.datastore.ThemeMode
 import com.focustrace.ui.components.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -66,6 +67,7 @@ class SettingsViewModel(private val repository: SettingsRepository, private val 
         }
     }
     fun save(value: UserSettings, done: () -> Unit) = changeSettings(done) { repository.update(value) }
+    fun chooseTheme(mode: ThemeMode) = changeSettings({}) { repository.setTheme(mode) }
     fun saveLearningGoals(daily: Int, weekly: Int, done: () -> Unit) =
         changeSettings(done) { repository.setLearningGoals(daily, weekly) }
     fun clearError() { _error.value = null }

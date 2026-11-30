@@ -27,6 +27,7 @@ import com.focustrace.ui.statistics.*
 import com.focustrace.ui.settings.*
 import com.focustrace.ui.studyroom.StudyRoomScreen
 import com.focustrace.ui.studyroom.StudyRoomViewModel
+import com.focustrace.ui.theme.LocalWarmJournal
 
 private const val ROOM_FOCUS_ROUTE = "focus/from-room"
 private enum class Tab(val route: String, val label: String, val icon: ImageVector) {
@@ -48,7 +49,10 @@ fun AppNavigation(container: AppContainer) {
         }
     }
     Scaffold(snackbarHost = { SnackbarHost(snackbar) }, bottomBar = {
-        if (entry?.destination?.route !in listOf("report/{sessionId}", "focus", ROOM_FOCUS_ROUTE, "task-study/{taskId}")) NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+        if (entry?.destination?.route !in listOf("report/{sessionId}", "focus", ROOM_FOCUS_ROUTE, "task-study/{taskId}")) NavigationBar(
+            containerColor = if (LocalWarmJournal.current) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp
+        ) {
             Tab.entries.forEach { tab ->
                 NavigationBarItem(colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = MaterialTheme.colorScheme.primary,
