@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BarChart
@@ -50,7 +52,7 @@ private val WarmTaskAccent = listOf(Color(0xFF2D6A4F), Color(0xFF40916C), Color(
 private enum class TodoFilter { PENDING, COMPLETED }
 
 @Composable
-fun TodoScreen(viewModel: TodoViewModel, onReport: (Long) -> Unit, onStudy: (Long) -> Unit, onStarted: () -> Unit) {
+fun TodoScreen(viewModel: TodoViewModel, wide: Boolean, onReport: (Long) -> Unit, onStudy: (Long) -> Unit, onStarted: () -> Unit) {
     val warm = LocalWarmJournal.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
@@ -75,73 +77,86 @@ fun TodoScreen(viewModel: TodoViewModel, onReport: (Long) -> Unit, onStudy: (Lon
     val onEditTask = remember { { id: Long -> editingId = id; editorOpen = true } }
     val onToggleTask = remember(viewModel) { { task: TaskEntity -> viewModel.toggle(task) } }
     val onStartTask = remember(viewModel, onStarted) { { id: Long -> viewModel.start(id, onStarted) } }
+    val pageColor = if (warm) WarmTodoCanvas else MaterialTheme.colorScheme.background
+    val onEditGoals: () -> Unit = {
+        viewModel.clearError()
+        editingGoals = true
+    }
 
-    Scaffold(containerColor = if (warm) WarmTodoCanvas else MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0), floatingActionButton = {
-        ExtendedFloatingActionButton(onClick = openNewTask, expanded = expandedFab,
-            containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
-            shape = if (warm) CircleShape else FloatingActionButtonDefaults.extendedFabShape,
-            icon = { Icon(Icons.Outlined.Add, contentDescription = "创建待办") }, text = { Text("新建待办") })
-    }) { padding ->
-        LazyColumn(state = listState,
-            modifier = Modifier.fillMaxSize().padding(padding).testTag("todo-list"),
-            contentPadding = PaddingValues(start = TodoPagePadding, end = TodoPagePadding, top = 8.dp, bottom = 112.dp),
-            verticalArrangement = Arrangement.spacedBy(TodoCardSpacing)) {
-            item(key = "header", contentType = "header") {
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("待办", Modifier.weight(1f), style = if (warm) MaterialTheme.typography.headlineLarge
-                    else MaterialTheme.typography.headlineMedium)
-                    readyData?.reportId?.let { id ->
-                        TextButton(onClick = { onReport(id) }) {
-                            Icon(Icons.Outlined.BarChart, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("专注报告")
+    Row(Modifier.fillMaxSize().background(pageColor)) {
+        Scaffold(modifier = Modifier.weight(1f), containerColor = pageColor,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0), floatingActionButton = {
+            ExtendedFloatingActionButton(onClick = openNewTask, expanded = expandedFab,
+                containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
+                shape = if (warm) CircleShape else FloatingActionButtonDefaults.extendedFabShape,
+                icon = { Icon(Icons.Outlined.Add, contentDescription = "创建待办") }, text = { Text("新建待办") })
+        }) { padding ->
+            LazyColumn(state = listState,
+                modifier = Modifier.fillMaxSize().padding(padding).testTag("todo-list"),
+                contentPadding = PaddingValues(start = TodoPagePadding, end = TodoPagePadding, top = 8.dp, bottom = 112.dp),
+                verticalArrangement = Arrangement.spacedBy(TodoCardSpacing)) {
+                item(key = "header", contentType = "header") {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("待办", Modifier.weight(1f), style = if (warm) MaterialTheme.typography.headlineLarge
+                        else MaterialTheme.typography.headlineMedium)
+                        readyData?.reportId?.let { id ->
+                            TextButton(onClick = { onReport(id) }) {
+                                Icon(Icons.Outlined.BarChart, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("专注报告")
+                            }
+                        }
+                    }
+                }
+                when (val current = state) {
+                    LoadState.Loading -> item(key = "loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    is LoadState.Error -> item(key = "error") { Text(current.message, color = MaterialTheme.colorScheme.error) }
+                    is LoadState.Ready -> {
+                        val data = current.value
+                        val completed = completedCount
+                        val pending = data.tasks.size - completedCount
+                        if (!wide) item(key = "learning-goals", contentType = "summary") {
+                            HomeLearningGoals(learningGoals, data.todayFocusSeconds, goalsVisible,
+                                onEdit = onEditGoals, claimCelebration = viewModel::claimGoalCelebration)
+                        }
+                        data.activeSession?.let { session ->
+                            item(key = "active", contentType = "summary") {
+                                FilledTonalButton(onClick = onStarted, modifier = Modifier.fillMaxWidth()) {
+                                    Icon(Icons.Outlined.Timer, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("返回计时 · ${session.taskTitleSnapshot ?: "自由专注"}", maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                        item(key = "filters", contentType = "filters") {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                TodoFilters(filter, pending, completed, Modifier.weight(1f)) { filter = it }
+                                if (filter == TodoFilter.PENDING && pending > 1) IconButton(
+                                    onClick = { sorting = true }, enabled = !busy, modifier = Modifier.testTag("todo-sort")) {
+                                    Icon(Icons.Outlined.SwapVert, contentDescription = "调整待办顺序",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                        if (visibleTasks.isEmpty()) item(key = "empty-${filter.name}", contentType = "empty") {
+                            TodoEmptyState(filter, data.tasks.isEmpty(), openNewTask)
+                        }
+                        items(visibleTasks, key = { it.id }, contentType = { "task" }) { task ->
+                            TaskCard(task = task, todaySessions = data.todayTaskSessions[task.id] ?: 0,
+                                sessionStatus = data.activeSession?.takeIf { it.taskId == task.id }?.status, busy = busy,
+                                onEdit = onEditTask, onToggle = onToggleTask, onStart = onStartTask)
                         }
                     }
                 }
             }
-            when (val current = state) {
-                LoadState.Loading -> item(key = "loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                is LoadState.Error -> item(key = "error") { Text(current.message, color = MaterialTheme.colorScheme.error) }
-                is LoadState.Ready -> {
-                    val data = current.value
-                    val completed = completedCount
-                    val pending = data.tasks.size - completedCount
-                    item(key = "learning-goals", contentType = "summary") {
-                        HomeLearningGoals(learningGoals, data.todayFocusSeconds, goalsVisible, onEdit = {
-                            viewModel.clearError()
-                            editingGoals = true
-                        }, claimCelebration = viewModel::claimGoalCelebration)
-                    }
-                    data.activeSession?.let { session ->
-                        item(key = "active", contentType = "summary") {
-                            FilledTonalButton(onClick = onStarted, modifier = Modifier.fillMaxWidth()) {
-                                Icon(Icons.Outlined.Timer, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text("返回计时 · ${session.taskTitleSnapshot ?: "自由专注"}", maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                    item(key = "filters", contentType = "filters") {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            TodoFilters(filter, pending, completed, Modifier.weight(1f)) { filter = it }
-                            if (filter == TodoFilter.PENDING && pending > 1) IconButton(
-                                onClick = { sorting = true }, enabled = !busy, modifier = Modifier.testTag("todo-sort")) {
-                                Icon(Icons.Outlined.SwapVert, contentDescription = "调整待办顺序",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                    if (visibleTasks.isEmpty()) item(key = "empty-${filter.name}", contentType = "empty") {
-                        TodoEmptyState(filter, data.tasks.isEmpty(), openNewTask)
-                    }
-                    items(visibleTasks, key = { it.id }, contentType = { "task" }) { task ->
-                        TaskCard(task = task, todaySessions = data.todayTaskSessions[task.id] ?: 0,
-                            sessionStatus = data.activeSession?.takeIf { it.taskId == task.id }?.status, busy = busy,
-                            onEdit = onEditTask, onToggle = onToggleTask, onStart = onStartTask)
-                    }
-                }
+        }
+
+        if (wide && readyData != null) {
+            Column(Modifier.weight(.75f).fillMaxHeight().verticalScroll(rememberScrollState())
+                .padding(top = 16.dp, end = TodoPagePadding, bottom = TodoPagePadding)) {
+                HomeLearningGoals(learningGoals, readyData.todayFocusSeconds, visible = true,
+                    onEdit = onEditGoals, claimCelebration = viewModel::claimGoalCelebration)
             }
         }
     }

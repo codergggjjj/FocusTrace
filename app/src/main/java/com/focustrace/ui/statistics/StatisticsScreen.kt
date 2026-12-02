@@ -2,10 +2,13 @@ package com.focustrace.ui.statistics
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -28,7 +31,7 @@ import java.time.*
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-fun StatisticsScreen(viewModel: StatisticsViewModel, onReport: (Long) -> Unit) {
+fun StatisticsScreen(viewModel: StatisticsViewModel, wide: Boolean, onReport: (Long) -> Unit) {
     val warm = LocalWarmJournal.current
     val colors = MaterialTheme.colorScheme
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -54,7 +57,7 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, onReport: (Long) -> Unit) {
             onSave = { daily, weekly -> viewModel.saveLearningGoals(daily, weekly) { editingGoals = false } })
     }
     val taskList = (tasks as? LoadState.Ready)?.value.orEmpty()
-    val listState = rememberLazyListState()
+    val listState = rememberLazyGridState()
     if (showDate) PeriodDateDialog(selection, onDismiss = { showDate = false }) {
         viewModel.selectDate(it); showDate = false
     }
@@ -86,12 +89,13 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, onReport: (Long) -> Unit) {
     if (showRules) AlertDialog(onDismissRequest = { showRules = false }, title = { Text("统计说明") },
         text = { Text("只有严格超过 5 分钟的已结束专注才会生成记录并计入统计。") },
         confirmButton = { TextButton(onClick = { showRules = false }) { Text("知道了") } })
-    LazyColumn(Modifier.fillMaxSize()
-        .background(if (warm) colors.background else colors.secondaryContainer.copy(alpha = .42f))
-        .testTag("statistics-list"), state = listState,
+    LazyVerticalGrid(columns = GridCells.Fixed(if (wide) 2 else 1),
+        modifier = Modifier.fillMaxSize()
+            .background(if (warm) colors.background else colors.secondaryContainer.copy(alpha = .42f))
+            .testTag("statistics-list"), state = listState,
         contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        item(key = "header", contentType = "header") {
+        verticalArrangement = Arrangement.spacedBy(20.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+        item(key = "header", contentType = "header", span = { GridItemSpan(maxLineSpan) }) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("统计", style = MaterialTheme.typography.headlineLarge)
@@ -100,7 +104,7 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, onReport: (Long) -> Unit) {
                 IconButton(onClick = { showRules = true }) { Icon(Icons.Outlined.Info, contentDescription = "统计说明") }
             }
         }
-        item(key = "period", contentType = "period") {
+        item(key = "period", contentType = "period", span = { GridItemSpan(maxLineSpan) }) {
             TraceSurface {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("统计范围", style = MaterialTheme.typography.labelLarge,
@@ -159,13 +163,18 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, onReport: (Long) -> Unit) {
             }
         }
         when (val value = state) {
-            LoadState.Loading -> item(key = "loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            is LoadState.Error -> item(key = "error") { Text(value.message); TextButton(onClick = viewModel::retry) { Text("重试") } }
+            LoadState.Loading -> item(key = "loading", span = { GridItemSpan(maxLineSpan) }) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            is LoadState.Error -> item(key = "error", span = { GridItemSpan(maxLineSpan) }) {
+                Column { Text(value.message); TextButton(onClick = viewModel::retry) { Text("重试") } }
+            }
             is LoadState.Ready -> {
-                item(key = "overview", contentType = "overview") {
+                item(key = "overview", contentType = "overview", span = { GridItemSpan(maxLineSpan) }) {
                     StudyOverview(value.value.current, value.value.previous,
                         onRecords = { showRecords = true }, onDetails = { showDetails = true })
                 }
+                if (wide) trendItem(value.value.current, selection.period, wide)
                 item(key = "goals", contentType = "goals") {
                     when (val goals = learningGoals) {
                         is LoadState.Ready -> LearningGoalsCard(goals.value) {
@@ -175,14 +184,17 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, onReport: (Long) -> Unit) {
                         LoadState.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
                 }
-                item(key = "chart", contentType = "chart") { StudyTrend(value.value.current, selection.period) }
+                if (!wide) trendItem(value.value.current, selection.period, wide)
                 item(key = "distribution", contentType = "distribution") { TaskDistribution(value.value.current) }
-                item(key = "rhythm", contentType = "rhythm") { FocusRhythm(value.value.current) }
-                item(key = "heatmap", contentType = "heatmap") {
+                item(key = "rhythm", contentType = "rhythm", span = { GridItemSpan(maxLineSpan) }) {
+                    FocusRhythm(value.value.current)
+                }
+                item(key = "heatmap", contentType = "heatmap", span = { GridItemSpan(maxLineSpan) }) {
                     when (val calendar = heatmap) {
                         is LoadState.Ready -> FocusHeatmap(
                             summary = calendar.value,
                             selectedDate = selection.range.start.takeIf { selection.period == StatisticsPeriod.DAY },
+                            wide = wide,
                             onSelectDay = viewModel::viewDay)
                         is LoadState.Error -> TextButton(onClick = viewModel::retry) { Text("热力图加载失败，点击重试") }
                         LoadState.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -202,11 +214,17 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, onReport: (Long) -> Unit) {
                         onEdit = { editingId = it; viewModel.clearEditError(); editorOpen = true },
                         onReport = onReport)
                 }
-                item(key = "current", contentType = "current") {
+                item(key = "current", contentType = "current", span = { GridItemSpan(maxLineSpan) }) {
                     TextButton(onClick = viewModel::current, modifier = Modifier.fillMaxWidth()) { Text("回到当前${selection.period.unit}") }
                 }
             }
         }
+    }
+}
+
+private fun LazyGridScope.trendItem(summary: StatisticsSummary, period: StatisticsPeriod, wide: Boolean) {
+    item(key = "chart", contentType = "chart", span = { GridItemSpan(maxLineSpan) }) {
+        StudyTrend(summary, period, wide)
     }
 }
 

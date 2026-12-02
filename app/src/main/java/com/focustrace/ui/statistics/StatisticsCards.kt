@@ -120,7 +120,7 @@ private fun OverviewNumber(value: String, label: String, modifier: Modifier) {
 private data class TrendPoint(val key: String, val shortLabel: String, val fullLabel: String, val seconds: Long, val current: Boolean)
 
 @Composable
-internal fun StudyTrend(summary: StatisticsSummary, period: StatisticsPeriod) {
+internal fun StudyTrend(summary: StatisticsSummary, period: StatisticsPeriod, wide: Boolean = false) {
     val today = LocalDate.now(summary.range.zone)
     val points = remember(summary, period, today) {
         when (period) {
@@ -159,10 +159,16 @@ internal fun StudyTrend(summary: StatisticsSummary, period: StatisticsPeriod) {
                     withFrameNanos { }
                     listState.scrollToItem((activeIndex - 2).coerceAtLeast(0))
                 }
-                LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("trend-bars")) {
-                    itemsIndexed(points, key = { _, point -> point.key }, contentType = { _, _ -> "bar" }) { index, point ->
-                        TrendBar(point, maximum, activeIndex == index) { selected = index }
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val spacing = 6.dp
+                    val barWidth = if (wide) ((maxWidth - spacing * (points.size - 1)) / points.size)
+                        .coerceIn(42.dp, 96.dp) else 42.dp
+                    LazyRow(state = listState,
+                        horizontalArrangement = Arrangement.spacedBy(spacing, if (wide) Alignment.CenterHorizontally else Alignment.Start),
+                        modifier = Modifier.fillMaxWidth().testTag("trend-bars")) {
+                        itemsIndexed(points, key = { _, point -> point.key }, contentType = { _, _ -> "bar" }) { index, point ->
+                            TrendBar(point, maximum, activeIndex == index, Modifier.width(barWidth)) { selected = index }
+                        }
                     }
                 }
             }
@@ -178,13 +184,13 @@ internal fun StudyTrend(summary: StatisticsSummary, period: StatisticsPeriod) {
 }
 
 @Composable
-private fun TrendBar(point: TrendPoint, maximum: Long, selected: Boolean, onClick: () -> Unit) {
+private fun TrendBar(point: TrendPoint, maximum: Long, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val color = when {
         selected -> MaterialTheme.colorScheme.primary
         point.current -> MaterialTheme.colorScheme.primary.copy(alpha = .58f)
         else -> MaterialTheme.colorScheme.primary.copy(alpha = .28f)
     }
-    Column(Modifier.width(42.dp).clickable(onClick = onClick).semantics {
+    Column(modifier.clickable(onClick = onClick).semantics {
         contentDescription = "${point.fullLabel}，${formatDuration(point.seconds)}"
     }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         ChartLabel(if (point.seconds == 0L) "" else if (point.seconds < 60) "<1" else "${point.seconds / 60}")

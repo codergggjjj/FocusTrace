@@ -30,6 +30,9 @@ import com.focustrace.ui.studyroom.StudyRoomViewModel
 import com.focustrace.ui.theme.LocalWarmJournal
 
 private const val ROOM_FOCUS_ROUTE = "focus/from-room"
+private val CompactPageMaxWidth = 640.dp
+private val WidePageMinWidth = 700.dp
+private val WidePageMaxWidth = 1040.dp
 private enum class Tab(val route: String, val label: String, val icon: ImageVector) {
     TODO("todo", "待办", Icons.Outlined.CheckCircle),
     STATISTICS("statistics", "统计", Icons.Outlined.BarChart),
@@ -70,28 +73,34 @@ fun AppNavigation(container: AppContainer) {
             }
         }
     }) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
-            NavHost(controller, startDestination = Tab.TODO.route, modifier = Modifier.widthIn(max = 640.dp).fillMaxSize()) {
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            NavHost(controller, startDestination = Tab.TODO.route, modifier = Modifier.fillMaxSize()) {
                 composable(Tab.TODO.route) {
-                    TodoScreen(viewModel(factory = viewModelFactory { initializer { TodoViewModel(container) } }),
-                        onReport = { id -> controller.navigate("report/$id") },
-                        onStudy = { id -> controller.navigate("task-study/$id") { launchSingleTop = true } }) {
-                        controller.navigate("focus") {
-                            popUpTo(controller.graph.findStartDestination().id) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
+                    AdaptivePageFrame { wide ->
+                        TodoScreen(viewModel(factory = viewModelFactory { initializer { TodoViewModel(container) } }),
+                            wide = wide, onReport = { id -> controller.navigate("report/$id") },
+                            onStudy = { id -> controller.navigate("task-study/$id") { launchSingleTop = true } }) {
+                            controller.navigate("focus") {
+                                popUpTo(controller.graph.findStartDestination().id) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
                         }
                     }
                 }
                 composable("focus") {
-                    FocusHomeScreen(viewModel(factory = viewModelFactory { initializer { FocusViewModel(container) } }), onExit = { controller.popBackStack("todo", false) }) { id ->
-                        controller.navigate("report/$id") { launchSingleTop = true }
+                    PageFrame {
+                        FocusHomeScreen(viewModel(factory = viewModelFactory { initializer { FocusViewModel(container) } }), onExit = { controller.popBackStack("todo", false) }) { id ->
+                            controller.navigate("report/$id") { launchSingleTop = true }
+                        }
                     }
                 }
                 composable(ROOM_FOCUS_ROUTE) {
-                    FocusHomeScreen(viewModel(factory = viewModelFactory { initializer { FocusViewModel(container) } }),
-                        onExit = { controller.popBackStack(Tab.STUDY_ROOM.route, false) }, backLabel = "返回自习室") { id ->
-                        controller.navigate("report/$id") { launchSingleTop = true }
+                    PageFrame {
+                        FocusHomeScreen(viewModel(factory = viewModelFactory { initializer { FocusViewModel(container) } }),
+                            onExit = { controller.popBackStack(Tab.STUDY_ROOM.route, false) }, backLabel = "返回自习室") { id ->
+                            controller.navigate("report/$id") { launchSingleTop = true }
+                        }
                     }
                 }
                 composable("report/{sessionId}", arguments = listOf(navArgument("sessionId") { type = NavType.LongType })) { reportEntry ->
@@ -99,34 +108,61 @@ fun AppNavigation(container: AppContainer) {
                     val fromStatistics = controller.previousBackStackEntry?.destination?.route == Tab.STATISTICS.route
                     val fromRoom = controller.previousBackStackEntry?.destination?.route == ROOM_FOCUS_ROUTE
                     val fromTaskStudy = controller.previousBackStackEntry?.destination?.route == "task-study/{taskId}"
-                    FocusResultScreen(viewModel(factory = viewModelFactory { initializer { FocusResultViewModel(container.focusRepository, sessionId) } }),
-                        backLabel = if (fromStatistics) "返回统计" else if (fromTaskStudy) "返回学习详情" else if (fromRoom) "返回自习室" else "返回待办") {
-                        if (fromStatistics || fromTaskStudy) controller.popBackStack()
-                        else controller.popBackStack(if (fromRoom) Tab.STUDY_ROOM.route else Tab.TODO.route, false)
+                    PageFrame {
+                        FocusResultScreen(viewModel(factory = viewModelFactory { initializer { FocusResultViewModel(container.focusRepository, sessionId) } }),
+                            backLabel = if (fromStatistics) "返回统计" else if (fromTaskStudy) "返回学习详情" else if (fromRoom) "返回自习室" else "返回待办") {
+                            if (fromStatistics || fromTaskStudy) controller.popBackStack()
+                            else controller.popBackStack(if (fromRoom) Tab.STUDY_ROOM.route else Tab.TODO.route, false)
+                        }
                     }
                 }
                 composable("task-study/{taskId}", arguments = listOf(navArgument("taskId") { type = NavType.LongType })) { studyEntry ->
                     val taskId = requireNotNull(studyEntry.arguments).getLong("taskId")
-                    TaskStudyScreen(viewModel(factory = viewModelFactory {
-                        initializer { TaskStudyViewModel(taskId, container.statisticsRepository, container.taskRepository,
-                            container.focusRepository, createSavedStateHandle()) }
-                    }), onBack = { controller.popBackStack() }, onReport = { id -> controller.navigate("report/$id") })
+                    PageFrame {
+                        TaskStudyScreen(viewModel(factory = viewModelFactory {
+                            initializer { TaskStudyViewModel(taskId, container.statisticsRepository, container.taskRepository,
+                                container.focusRepository, createSavedStateHandle()) }
+                        }), onBack = { controller.popBackStack() }, onReport = { id -> controller.navigate("report/$id") })
+                    }
                 }
                 composable(Tab.STATISTICS.route) {
-                    StatisticsScreen(viewModel(factory = viewModelFactory { initializer { StatisticsViewModel(container.statisticsRepository, container.focusRepository, container.taskRepository, container.settingsRepository, createSavedStateHandle()) } })) { id ->
-                        controller.navigate("report/$id") { launchSingleTop = true }
+                    AdaptivePageFrame { wide ->
+                        StatisticsScreen(viewModel(factory = viewModelFactory { initializer { StatisticsViewModel(container.statisticsRepository, container.focusRepository, container.taskRepository, container.settingsRepository, createSavedStateHandle()) } }), wide = wide) { id ->
+                            controller.navigate("report/$id") { launchSingleTop = true }
+                        }
                     }
                 }
                 composable(Tab.STUDY_ROOM.route) {
-                    StudyRoomScreen(viewModel(factory = viewModelFactory { initializer { StudyRoomViewModel(container) } })) {
-                        controller.navigate(ROOM_FOCUS_ROUTE) { launchSingleTop = true }
+                    PageFrame {
+                        StudyRoomScreen(viewModel(factory = viewModelFactory { initializer { StudyRoomViewModel(container) } })) {
+                            controller.navigate(ROOM_FOCUS_ROUTE) { launchSingleTop = true }
+                        }
                     }
                 }
                 composable(Tab.PROFILE.route) {
-                    ProfileScreen(viewModel(factory = viewModelFactory { initializer { SettingsViewModel(container.settingsRepository, container.backupRepository) } }),
-                        viewModel(factory = viewModelFactory { initializer { MusicLibraryViewModel(container.focusAudioRepository, container.focusAudioPlayer) } }))
+                    PageFrame {
+                        ProfileScreen(viewModel(factory = viewModelFactory { initializer { SettingsViewModel(container.settingsRepository, container.backupRepository) } }),
+                            viewModel(factory = viewModelFactory { initializer { MusicLibraryViewModel(container.focusAudioRepository, container.focusAudioPlayer) } }))
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AdaptivePageFrame(content: @Composable (wide: Boolean) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= WidePageMinWidth
+        PageFrame(wide) { content(wide) }
+    }
+}
+
+@Composable
+private fun PageFrame(wide: Boolean = false, content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.widthIn(max = if (wide) WidePageMaxWidth else CompactPageMaxWidth).fillMaxSize()) {
+            content()
         }
     }
 }

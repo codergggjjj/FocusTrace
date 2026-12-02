@@ -2,7 +2,7 @@
 
 记录每一次专注，也看见每一次分心。
 
-[下载 FocusTrace v1.0.24 APK](https://github.com/codergggjjj/FocusTrace/releases/download/v1.0.24/FocusTrace-v1.0.24-performance.apk) · [发布范围与说明](docs/release-v1.0.24.md)
+[下载 FocusTrace v1.0.25 APK](https://github.com/codergggjjj/FocusTrace/releases/download/v1.0.25/FocusTrace-v1.0.25-performance.apk) · [发布范围与说明](docs/release-v1.0.25.md)
 
 此版本使用 debug 签名，面向 Android 8.0 及以上，按当前已实现功能发布。
 
@@ -123,6 +123,8 @@ docs/                阶段说明与验证结果
 待办支持每天、工作日或指定星期重复。打开待办页时生成当天任务，同日防重、不补建错过日期；关闭原待办重复规则可停止后续生成。详见 [重复待办](docs/repeating-tasks.md)。
 
 浅色和深色沿用粉白与浅蓝配色。「我的 → 主题」也可选择「暖绿手账」，采用暖米白、森林绿和琥珀色。主题选中后立即应用并保存在本机，详见 [视觉优化说明](docs/ui-polish.md)。
+
+待办和统计随窗口宽度调整布局。可用宽度达到 700dp 时使用双列，窄窗口继续使用单列。「自习室」和「我的」在大屏上居中显示。
 
 创建和编辑待办可选择番茄钟或正向计时；正向计时无需目标时长。在专注页选择待办时，会应用其计时模式，番茄钟同时应用目标分钟数。已有待办升级后保持番茄钟。
 
