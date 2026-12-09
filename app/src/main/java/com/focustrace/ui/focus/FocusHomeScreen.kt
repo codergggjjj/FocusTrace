@@ -86,6 +86,30 @@ fun FocusHomeScreen(
                         Text(if (s.status == 3) "结束休息" else "结束专注")
                     }
                 }
+                FocusAudioControls(viewModel, immersive, focusing = s.status == 1)
+                Surface(shape = MaterialTheme.shapes.large,
+                    color = if (immersive) Color.Black.copy(alpha = 0.42f) else MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("本轮分心", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = foreground)
+                            Text("${s.distractionCount} 次 · ${com.focustrace.focus.formatDistractionDuration(s.distractionSeconds)}",
+                                style = MaterialTheme.typography.bodyMedium, color = foreground)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { showDistractions = true }, contentPadding = PaddingValues(0.dp)) {
+                                Text("查看记录", color = if (immersive) Color.White else MaterialTheme.colorScheme.primary)
+                            }
+                            TextButton(onClick = { showThreshold = true }, enabled = !state.busy,
+                                contentPadding = PaddingValues(0.dp)) {
+                                Text("分心判定：${state.settings.distractionThreshold} 秒",
+                                    color = if (immersive) Color.White else MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
                 if (s.status != 3) {
                     Surface(
                         shape = MaterialTheme.shapes.large,
@@ -110,30 +134,6 @@ fun FocusHomeScreen(
                                 )
                             }
                             Switch(checked = state.phoneStudyEnabled, onCheckedChange = null, enabled = !state.busy)
-                        }
-                    }
-                }
-                FocusAudioControls(viewModel, immersive, focusing = s.status == 1)
-                Surface(shape = MaterialTheme.shapes.large,
-                    color = if (immersive) Color.Black.copy(alpha = 0.42f) else MaterialTheme.colorScheme.surface,
-                    modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("本轮分心", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = foreground)
-                            Text("${s.distractionCount} 次 · ${com.focustrace.focus.formatDistractionDuration(s.distractionSeconds)}",
-                                style = MaterialTheme.typography.bodyMedium, color = foreground)
-                        }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { showDistractions = true }, contentPadding = PaddingValues(0.dp)) {
-                                Text("查看记录", color = if (immersive) Color.White else MaterialTheme.colorScheme.primary)
-                            }
-                            TextButton(onClick = { showThreshold = true }, enabled = !state.busy,
-                                contentPadding = PaddingValues(0.dp)) {
-                                Text("分心判定：${state.settings.distractionThreshold} 秒",
-                                    color = if (immersive) Color.White else MaterialTheme.colorScheme.primary)
-                            }
                         }
                     }
                 }
