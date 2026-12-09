@@ -40,6 +40,7 @@ class SettingsDataStore(context: Context) {
         val pomodoro = intPreferencesKey("pomodoro_minutes")
         val rest = intPreferencesKey("break_minutes")
         val threshold = intPreferencesKey("distraction_threshold")
+        val phoneStudySession = stringPreferencesKey("phone_study_session")
         val autoBreak = booleanPreferencesKey("auto_start_break")
         val autoFocus = booleanPreferencesKey("auto_start_focus")
         val sound = booleanPreferencesKey("sound_enabled")
@@ -70,6 +71,16 @@ class SettingsDataStore(context: Context) {
     suspend fun setDistractionThreshold(seconds: Int) {
         require(seconds in 0..86400)
         store.edit { it[Keys.threshold] = seconds }
+    }
+    internal val phoneStudySession = store.data
+        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+        .map { it[Keys.phoneStudySession] }
+
+    internal suspend fun setPhoneStudy(sessionKey: String, enabled: Boolean) {
+        store.edit {
+            if (enabled) it[Keys.phoneStudySession] = sessionKey
+            else if (it[Keys.phoneStudySession] == sessionKey) it.remove(Keys.phoneStudySession)
+        }
     }
     suspend fun setTheme(mode: ThemeMode) {
         store.edit { it[Keys.theme] = mode.name }

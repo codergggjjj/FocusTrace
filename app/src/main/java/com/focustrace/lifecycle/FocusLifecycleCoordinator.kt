@@ -17,6 +17,7 @@ class FocusLifecycleCoordinator(
 ) {
     private sealed interface Event {
         data class Transition(val foreground: Boolean, val exempt: Boolean, val at: TimerInstant) : Event
+        data class PhoneStudy(val sessionKey: String, val enabled: Boolean, val done: CompletableDeferred<Unit>) : Event
         data class Barrier(val done: CompletableDeferred<Unit>) : Event
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -28,6 +29,14 @@ class FocusLifecycleCoordinator(
         scope.launch {
             for (event in events) {
                 if (event is Event.Barrier) { event.done.complete(Unit); continue }
+                if (event is Event.PhoneStudy) {
+                    try {
+                        settings.setPhoneStudy(event.sessionKey, event.enabled)
+                        event.done.complete(Unit)
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { event.done.completeExceptionally(e) }
+                    continue
+                }
                 event as Event.Transition
                 var threshold: Int? = null
                 while (isActive) {
@@ -36,7 +45,7 @@ class FocusLifecycleCoordinator(
                         else if (event.foreground) engine.onForeground(event.at)
                         else {
                             val seconds = threshold ?: settings.settings.first().distractionThreshold.also { threshold = it }
-                            engine.onBackground(seconds, event.at)
+                            engine.onBackground(seconds, event.at, settings.phoneStudySession.first())
                         }
                         _error.value = null
                         break
@@ -51,6 +60,13 @@ class FocusLifecycleCoordinator(
     }
     fun transition(foreground: Boolean, exempt: Boolean) {
         events.trySend(Event.Transition(foreground, exempt, clock.snapshot()))
+    }
+
+    // Process the switch before a background event that arrives immediately after the tap.
+    internal suspend fun setPhoneStudy(sessionKey: String, enabled: Boolean) {
+        val done = CompletableDeferred<Unit>()
+        events.send(Event.PhoneStudy(sessionKey, enabled, done))
+        done.await()
     }
 
     /** UI actions must not overtake a queued return-to-foreground event. */

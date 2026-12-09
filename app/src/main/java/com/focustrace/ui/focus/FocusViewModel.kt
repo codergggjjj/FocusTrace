@@ -6,13 +6,17 @@ import com.focustrace.data.AppContainer
 import com.focustrace.data.datastore.UserSettings
 import com.focustrace.data.local.entity.*
 import com.focustrace.focus.MusicSource
+import com.focustrace.focus.phoneStudyKey
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
 data class FocusUiState(val ready: Boolean = false, val session: FocusSessionEntity? = null,
     val tasks: List<TaskEntity> = emptyList(), val settings: UserSettings = UserSettings(),
     val distractions: List<DistractionEventEntity> = emptyList(), val lifecycleError: String? = null,
-    val busy: Boolean = false, val error: String? = null, val backgroundId: String? = null)
+    val busy: Boolean = false, val error: String? = null, val backgroundId: String? = null,
+    val phoneStudySession: String? = null) {
+    val phoneStudyEnabled: Boolean get() = session?.phoneStudyKey?.let { it == phoneStudySession } == true
+}
 data class TimerUiState(val remainingSeconds: Long = 0, val elapsedSeconds: Long = 0)
 class FocusViewModel(private val container: AppContainer) : ViewModel() {
     private val engine = container.pomodoro
@@ -76,6 +80,11 @@ class FocusViewModel(private val container: AppContainer) : ViewModel() {
             container.lifecycle.error.collect { message -> _state.update { it.copy(lifecycleError = message) } }
         }
         viewModelScope.launch {
+            container.settingsRepository.phoneStudySession.collect { key ->
+                _state.update { it.copy(phoneStudySession = key) }
+            }
+        }
+        viewModelScope.launch {
             uiState.map { it.session?.id }.distinctUntilChanged().collectLatest { id ->
                 if (id == null) _state.update { it.copy(distractions = emptyList()) }
                 else container.focusRepository.distractionsFor(id)
@@ -115,12 +124,20 @@ class FocusViewModel(private val container: AppContainer) : ViewModel() {
         _timer.value = TimerUiState(remaining, elapsed / 1000)
         _state.update { it.copy(ready = true, session = s) }
     }
-    private fun action(block: suspend () -> Unit) {
+    private fun action(
+        waitForLifecycle: Boolean = true,
+        failureMessage: String = "操作失败，请重试；待办可能已被删除。",
+        block: suspend () -> Unit
+    ) {
         if (_state.value.busy) return
         _state.update { it.copy(busy = true, error = null) }
         viewModelScope.launch {
-            try { container.lifecycle.awaitEvents(); block(); refresh() } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { _state.update { it.copy(error = "操作失败，请重试；待办可能已被删除。") } }
+            try {
+                if (waitForLifecycle) container.lifecycle.awaitEvents()
+                block()
+                refresh()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { _state.update { it.copy(error = failureMessage) } }
             finally { _state.update { it.copy(busy = false) } }
         }
     }
@@ -132,6 +149,12 @@ class FocusViewModel(private val container: AppContainer) : ViewModel() {
     }
     fun startStopwatch(taskId: Long?) = action { engine.startStopwatch(taskId); container.startTimerNotification() }
     fun setThreshold(seconds: Int) = action { container.settingsRepository.setDistractionThreshold(seconds) }
+    fun setPhoneStudy(enabled: Boolean) {
+        val sessionKey = _state.value.session?.phoneStudyKey ?: return
+        action(waitForLifecycle = false, failureMessage = "无法切换手机学习模式，请重试。") {
+            container.lifecycle.setPhoneStudy(sessionKey, enabled)
+        }
+    }
     fun pause() = action { engine.pause() }
     fun resume() = action { engine.resume() }
     fun finish() = action { engine.finish() }

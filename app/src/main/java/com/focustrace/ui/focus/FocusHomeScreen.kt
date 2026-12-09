@@ -2,6 +2,7 @@ package com.focustrace.ui.focus
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -17,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -82,6 +84,33 @@ fun FocusHomeScreen(
                         colors = if (immersive) ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
                             else ButtonDefaults.outlinedButtonColors()) {
                         Text(if (s.status == 3) "结束休息" else "结束专注")
+                    }
+                }
+                if (s.status != 3) {
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = if (immersive) Color.Black.copy(alpha = .42f) else MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .toggleable(state.phoneStudyEnabled, enabled = !state.busy, role = Role.Switch,
+                                    onValueChange = viewModel::setPhoneStudy)
+                                .testTag("phone-study-mode")
+                                .padding(horizontal = 18.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("用手机学习", style = MaterialTheme.typography.titleSmall, color = foreground)
+                                Text(
+                                    if (state.phoneStudyEnabled) "切到其他应用仍计入专注" else "开启后，可切到其他应用学习",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (immersive) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(checked = state.phoneStudyEnabled, onCheckedChange = null, enabled = !state.busy)
+                        }
                     }
                 }
                 FocusAudioControls(viewModel, immersive, focusing = s.status == 1)

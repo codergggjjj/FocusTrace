@@ -13,6 +13,7 @@ import kotlinx.coroutines.sync.withLock
 enum class FocusStatus(val code: Int) { IDLE(0), FOCUSING(1), PAUSED(2), RESTING(3), FINISHED(4) }
 data class TimerInstant(val wall: Long, val elapsed: Long, val boot: Int)
 fun TimerClock.snapshot() = TimerInstant(wall(), elapsed(), boot())
+internal val FocusSessionEntity.phoneStudyKey: String get() = "$id:$startTime"
 interface TimerClock { fun wall(): Long; fun elapsed(): Long; fun boot(): Int }
 class AndroidTimerClock(private val context: Context) : TimerClock {
     override fun wall() = System.currentTimeMillis()
@@ -71,11 +72,16 @@ class PomodoroEngine(private val db: FocusTraceDatabase, private val clock: Time
         }
         return s
     }
-    suspend fun onBackground(thresholdSeconds: Int, at: TimerInstant = clock.snapshot()): Unit = lock.withLock {
+    suspend fun onBackground(
+        thresholdSeconds: Int,
+        at: TimerInstant = clock.snapshot(),
+        phoneStudySession: String? = null
+    ): Unit = lock.withLock {
         require(thresholdSeconds >= 0)
         db.withTransaction {
             foreground = false
             val s = advance(at) ?: return@withTransaction
+            if (phoneStudySession == s.phoneStudyKey) return@withTransaction
             if (s.status != 1 || s.backgroundWall != null || (s.bootCount == at.boot && at.elapsed < s.anchorElapsed)) return@withTransaction
             val progress = elapsedAt(s, at)
             dao.update(anchored(s.copy(elapsedMillis = progress, focusSeconds = progress / 1000,

@@ -25,3 +25,9 @@
   - `FoundationTest.realScreenOffDoesNotCreateDistraction`、`LifecycleIntegrationTest.sleepingInAnotherAppCountsOnlyUnlockedAbsenceAsDistraction`、`actualHomeReturnRecordsOnlyWhileFocusing`、`NotificationTest.ongoingNotificationSupportsPauseResumeAndFinish`、`naturalPomodoroCompletionPostsCompletionNotification`、`ScreenFocusMonitorTest.screenOffOutsideAppIsDetectedEvenWhenScreenBroadcastIsMissing` 出现 UiAutomation 重复注册或连接错误；后五项所属类单独复核均通过。
 
 收到息屏广播后，后台计时刷新与通知栏继续计时均保留豁免；收到亮屏或解锁信号后重新核对屏幕和锁屏状态。
+
+## 用手机学习
+
+专注页提供「用手机学习」开关，适用于番茄钟和正向计时。开启后，切到其他应用继续累计本轮有效专注，已记录的分心明细保留。关闭后，下次切出按原阈值判定。
+
+开关随本轮保存，返回专注页或重建页面后保留。下一轮默认关闭，暂停期间仍遵循暂停计时规则。
