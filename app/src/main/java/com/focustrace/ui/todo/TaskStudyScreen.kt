@@ -95,7 +95,7 @@ fun TaskStudyScreen(viewModel: TaskStudyViewModel, onBack: () -> Unit, onReport:
                                     }
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         StudyMetric("专注次数", "${summary.sessions.size} 次", Modifier.weight(1f), "task-study-count")
-                                        StudyMetric("学习天数", "${summary.recordsByDay.size} 天", Modifier.weight(1f))
+                                        StudyMetric("学习天数", "${summary.focusedDays} 天", Modifier.weight(1f))
                                         StudyMetric("平均每次", compactDuration(if (summary.sessions.isEmpty()) 0 else summary.focusSeconds / summary.sessions.size), Modifier.weight(1.3f))
                                     }
                                 }

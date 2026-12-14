@@ -45,6 +45,10 @@ internal fun StudyRecordsDialog(state: LoadState<StatisticsSummary>, onDismiss: 
                                 DeleteFocusRecordButton(session, !busy) { onDelete(session.id) }
                             }
                             Text(session.taskTitleSnapshot ?: "自由专注 / 原待办不可用", style = MaterialTheme.typography.titleMedium)
+                            val portion = session.focusSecondsBetween(summary.range.startMillis, summary.range.endMillis)
+                            if (portion != session.focusSeconds) {
+                                Text("本期计入 ${compactDuration(portion)} · 以下为整轮记录", style = MaterialTheme.typography.bodySmall)
+                            }
                             Text(compactDuration(session.focusSeconds), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleLarge)
                             Text("开始：${formatter.format(Instant.ofEpochMilli(session.startTime))}", style = MaterialTheme.typography.bodySmall)
                             Text("结束：${formatter.format(Instant.ofEpochMilli(session.endTime!!))}", style = MaterialTheme.typography.bodySmall)
@@ -85,7 +89,10 @@ internal fun RecentRecordsSection(summary: StatisticsSummary, onAdd: () -> Unit,
         } else {
             var previousDate: LocalDate? = null
             records.forEach { session ->
-                val date = Instant.ofEpochMilli(session.startTime).atZone(summary.range.zone).toLocalDate()
+                val start = maxOf(session.startTime, summary.range.startMillis)
+                val end = minOf(session.endTime!!, summary.range.endMillis)
+                val seconds = session.focusSecondsBetween(summary.range.startMillis, summary.range.endMillis)
+                val date = Instant.ofEpochMilli(start).atZone(summary.range.zone).toLocalDate()
                 if (date != previousDate) {
                     Text(recordDayLabel(date), style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -96,7 +103,8 @@ internal fun RecentRecordsSection(summary: StatisticsSummary, onAdd: () -> Unit,
                 }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(Modifier.width(92.dp)) {
-                        Text("${time.format(Instant.ofEpochMilli(session.startTime))} - ${time.format(Instant.ofEpochMilli(session.endTime!!))}",
+                        val endLabel = if (end == summary.range.endMillis) "24:00" else time.format(Instant.ofEpochMilli(end))
+                        Text("${time.format(Instant.ofEpochMilli(start))} - $endLabel",
                             style = MaterialTheme.typography.bodySmall)
                         Text(if (session.source == "MANUAL") "手动" else "计时",
                             style = MaterialTheme.typography.labelSmall,
@@ -112,7 +120,7 @@ internal fun RecentRecordsSection(summary: StatisticsSummary, onAdd: () -> Unit,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         }
                     }
-                    Text(compactDuration(session.focusSeconds), style = MaterialTheme.typography.labelLarge)
+                    Text(compactDuration(seconds), style = MaterialTheme.typography.labelLarge)
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .7f))
             }

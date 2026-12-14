@@ -1,6 +1,7 @@
 package com.focustrace.statistics
 
 import com.focustrace.data.local.entity.StatisticsRecord
+import com.focustrace.data.local.entity.FocusSessionEntity
 import java.math.BigInteger
 import java.time.*
 import java.time.temporal.ChronoUnit
@@ -56,6 +57,51 @@ data class StatisticsSummary(val range: StatisticsRange, val totals: StatisticsT
 data class StatisticsDashboard(val current: StatisticsSummary, val previousFocusSeconds: Long)
 
 data class HabitStatistics(val currentStreak: Int, val longestStreak: Int, val focusedDaysInMonth: Int, val monthDaysSoFar: Int)
+
+// Subtract cumulative whole seconds so independent adjacent queries never lose a second.
+internal fun FocusSessionEntity.focusSecondsBetween(from: Long, until: Long): Long {
+    val end = endTime ?: return 0
+    if (end <= startTime) return if (startTime >= from && startTime < until) focusSeconds else 0
+    fun cumulative(at: Long) = when {
+        at <= startTime -> 0L
+        at >= end -> focusSeconds
+        else -> (focusSeconds.toDouble() * (at - startTime) / (end - startTime)).toLong()
+    }
+    return cumulative(until) - cumulative(from)
+}
+
+private fun StatisticsRecord.clipped(from: Long, until: Long): StatisticsRecord? {
+    val end = session.endTime ?: return null
+    val seconds = session.focusSecondsBetween(from, until)
+    if (seconds <= 0) return null
+    if (session.startTime >= from && end <= until) return this
+    return StatisticsRecord(session.copy(startTime = maxOf(session.startTime, from),
+        endTime = minOf(end, until), focusSeconds = seconds,
+        // Count a completed pomodoro only in the period containing its last instant.
+        plannedSeconds = if (end <= until && session.plannedSeconds > 0 &&
+            session.focusSeconds >= session.plannedSeconds) seconds else 0),
+        events.filter { it.backgroundTime >= from && it.backgroundTime < until })
+}
+
+private inline fun FocusSessionEntity.forEachDay(zone: ZoneId, from: Long, until: Long,
+    visit: (LocalDate, Long, Long) -> Unit) {
+    val end = endTime ?: return
+    var cursor = maxOf(startTime, from)
+    var day = Instant.ofEpochMilli(cursor).atZone(zone).toLocalDate()
+    do {
+        val next = day.plusDays(1)
+        val midnight = next.atStartOfDay(zone).toInstant().toEpochMilli()
+        visit(day, cursor, minOf(midnight, until))
+        day = next
+        cursor = midnight
+    } while (cursor < end && cursor < until)
+}
+
+internal fun FocusSessionEntity.focusDates(zone: ZoneId) = buildList {
+    forEachDay(zone, startTime, Long.MAX_VALUE) { date, from, until ->
+        if (focusSecondsBetween(from, until) > 0) add(date)
+    }
+}
 
 /**
  * Splits each session's effective focus time across every local clock hour touched by
@@ -117,7 +163,7 @@ fun summarizeHabits(sessions: List<com.focustrace.data.local.entity.FocusSession
     taskId: Long? = null): HabitStatistics {
     val focusedDays = sessions.asSequence().filter { taskId == null || it.taskId == taskId }.filter(::isValidFocusSession)
         .filter { it.endTime != null && it.status in listOf(3, 4) }
-        .map { Instant.ofEpochMilli(it.startTime).atZone(zone).toLocalDate() }
+        .flatMap { it.focusDates(zone) }
         .filter { it <= today }.toSortedSet()
     var longest = 0
     var running = 0
@@ -150,9 +196,10 @@ fun summarizeHabits(sessions: List<com.focustrace.data.local.entity.FocusSession
 fun summarizeStatistics(records: List<StatisticsRecord>, range: StatisticsRange, taskId: Long? = null): StatisticsSummary {
     val startMillis = range.startMillis
     val endMillis = range.endMillis
-    val eligible = records.filter { (taskId == null || it.session.taskId == taskId) && it.session.endTime != null &&
-        it.session.status in listOf(3, 4) && it.session.startTime >= startMillis && it.session.startTime < endMillis }
-    val valid = eligible.filter { isValidFocusSession(it.session) }
+    val eligible = records.filter { (taskId == null || it.session.taskId == taskId) &&
+        it.session.status in 3..4 && isValidFocusSession(it.session) && it.session.startTime < endMillis &&
+        it.session.focusSecondsBetween(startMillis, endMillis) > 0 }
+    val valid = eligible.mapNotNull { it.clipped(startMillis, endMillis) }
     fun totals(rows: List<StatisticsRecord>): StatisticsTotals {
         val focus = rows.sumOf { it.session.focusSeconds.coerceAtLeast(0) }
         val events = rows.flatMap { it.events }
@@ -167,11 +214,16 @@ fun summarizeStatistics(records: List<StatisticsRecord>, range: StatisticsRange,
             if (events.isEmpty()) null else (distraction.toDouble() / events.size).roundToLong(),
             if (firstTimes.isEmpty()) null else firstTimes.average().roundToLong())
     }
-    val byDay = valid.groupBy { Instant.ofEpochMilli(it.session.startTime).atZone(range.zone).toLocalDate() }
+    val byDay = mutableMapOf<LocalDate, MutableList<StatisticsRecord>>()
+    for (row in eligible) {
+        row.session.forEachDay(range.zone, startMillis, endMillis) { day, from, until ->
+            row.clipped(from, until)?.let { byDay.getOrPut(day) { mutableListOf() }.add(it) }
+        }
+    }
     val days = generateSequence(range.start) { it.plusDays(1) }.takeWhile { it < range.endExclusive }
         .map { DailyStatistics(it, totals(byDay[it].orEmpty())) }.toList()
     val byStartHour = valid.groupBy { Instant.ofEpochMilli(it.session.startTime).atZone(range.zone).hour }
-    val focusByHour = hourlyFocusSeconds(valid, range.zone)
+    val focusByHour = hourlyFocusSeconds(byDay.values.flatten(), range.zone)
     val hours = (0..23).map { hour ->
         val startHourTotals = totals(byStartHour[hour].orEmpty())
         val focus = focusByHour[hour]
@@ -190,6 +242,6 @@ fun summarizeStatistics(records: List<StatisticsRecord>, range: StatisticsRange,
     }
         .sortedWith(compareByDescending<TaskFocusDistribution> { it.focusSeconds }.thenBy { it.title })
     return StatisticsSummary(range, totals(valid), days,
-        valid.map { it.session }.sortedWith(compareByDescending<com.focustrace.data.local.entity.FocusSessionEntity> { it.startTime }.thenByDescending { it.id }),
+        eligible.map { it.session }.sortedWith(compareByDescending<com.focustrace.data.local.entity.FocusSessionEntity> { it.startTime }.thenByDescending { it.id }),
         hours, taskDistribution)
 }

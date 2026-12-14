@@ -9,4 +9,5 @@ data class TaskStudySummary(
     val sessions: List<FocusSessionEntity>,
     val recordsByDay: Map<LocalDate, List<FocusSessionEntity>>,
     val trend: StatisticsSummary,
+    val focusedDays: Int,
 )

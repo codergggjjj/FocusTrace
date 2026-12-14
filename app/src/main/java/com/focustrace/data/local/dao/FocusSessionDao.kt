@@ -4,8 +4,25 @@ import com.focustrace.data.local.entity.FocusSessionEntity
 import com.focustrace.statistics.MIN_VALID_FOCUS_SECONDS
 import kotlinx.coroutines.flow.Flow
 
-private const val VALID_IN_RANGE = " FROM focus_sessions WHERE startTime >= :start AND startTime < :end" +
+private const val VALID_IN_RANGE = " FROM focus_sessions WHERE startTime < :end AND (endTime > :start OR startTime >= :start)" +
     " AND endTime IS NOT NULL AND status IN (3, 4) AND focusSeconds > $MIN_VALID_FOCUS_SECONDS"
+
+// Same cumulative rounding as focusSecondsBetween. Keep the indexed startTime upper bound.
+// Sessions whose wall clock moved backwards still belong to their start date.
+private const val RANGE_SECONDS = """
+    (CASE WHEN endTime <= :end THEN focusSeconds
+          ELSE CAST(focusSeconds * 1.0 * (:end - startTime) / (endTime - startTime) AS INTEGER) END
+     - CASE WHEN startTime >= :start THEN 0
+          ELSE CAST(focusSeconds * 1.0 * (:start - startTime) / (endTime - startTime) AS INTEGER) END)
+"""
+private const val DAY_SECONDS = """
+    CASE WHEN startTime >= :dayEnd OR (endTime <= :dayStart AND startTime < :dayStart) THEN 0
+         ELSE (CASE WHEN endTime <= :dayEnd THEN focusSeconds
+                    ELSE CAST(focusSeconds * 1.0 * (:dayEnd - startTime) / (endTime - startTime) AS INTEGER) END
+             - CASE WHEN startTime >= :dayStart THEN 0
+                    ELSE CAST(focusSeconds * 1.0 * (:dayStart - startTime) / (endTime - startTime) AS INTEGER) END)
+    END
+"""
 
 data class TaskFocusTotal(val taskId: Long?, val seconds: Long, val sessions: Int)
 data class GoalFocusTotals(val dailySeconds: Long, val weeklySeconds: Long)
@@ -43,12 +60,12 @@ interface FocusSessionDao {
     @Transaction
     @Query("SELECT *" + VALID_IN_RANGE + " ORDER BY startTime, id")
     fun observeStatistics(start: Long, end: Long): Flow<List<com.focustrace.data.local.entity.StatisticsRecord>>
-    @Query("SELECT COALESCE(SUM(focusSeconds), 0)" + VALID_IN_RANGE + " AND (:taskId IS NULL OR taskId = :taskId)")
+    @Query("SELECT COALESCE(SUM($RANGE_SECONDS), 0)" + VALID_IN_RANGE + " AND (:taskId IS NULL OR taskId = :taskId)")
     fun observeFocusSeconds(start: Long, end: Long, taskId: Long?): Flow<Long>
-    @Query("SELECT taskId, SUM(focusSeconds) AS seconds, COUNT(*) AS sessions" + VALID_IN_RANGE + " GROUP BY taskId")
+    @Query("SELECT taskId, SUM($RANGE_SECONDS) AS seconds, COUNT(*) AS sessions" + VALID_IN_RANGE + " AND ($RANGE_SECONDS) > 0 GROUP BY taskId")
     fun observeTaskTotals(start: Long, end: Long): Flow<List<TaskFocusTotal>>
-    @Query("SELECT COALESCE(SUM(CASE WHEN startTime >= :dayStart AND startTime < :dayEnd THEN focusSeconds ELSE 0 END), 0) AS dailySeconds," +
-        " COALESCE(SUM(focusSeconds), 0) AS weeklySeconds" + VALID_IN_RANGE)
+    @Query("SELECT COALESCE(SUM($DAY_SECONDS), 0) AS dailySeconds," +
+        " COALESCE(SUM($RANGE_SECONDS), 0) AS weeklySeconds" + VALID_IN_RANGE)
     fun observeGoalTotals(start: Long, end: Long, dayStart: Long, dayEnd: Long): Flow<GoalFocusTotals>
     @Query("SELECT * FROM focus_sessions WHERE endTime IS NOT NULL AND status IN (3, 4) AND focusSeconds > 300 ORDER BY startTime")
     fun observeValidSessions(): Flow<List<FocusSessionEntity>>

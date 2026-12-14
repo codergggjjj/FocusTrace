@@ -86,7 +86,7 @@ class StatisticsTest {
         assertEquals(25 * 3600000L, fall.endMillis - fall.startMillis)
     }
 
-    @Test fun weightedTotalsExcludeUnfinishedAndKeepCrossMidnightAtStart() {
+    @Test fun weightedTotalsExcludeUnfinishedAndShortSessions() {
         val a = row(1, 301, 100)
         val b = row(2, 900)
         val active = row(3, 800).let { it.copy(session = it.session.copy(status = 1, endTime = null)) }
@@ -148,6 +148,61 @@ class StatisticsTest {
         val habits = summarizeHabits(listOf(first.session, second.session), date, zone, taskId = 7)
         assertEquals(1, habits.currentStreak)
         assertEquals(1, habits.focusedDaysInMonth)
+    }
+
+    @Test fun overnightSessionSplitsAcrossYearWeekAndDayWithoutDuplicatingHistory() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), FocusTraceDatabase::class.java).build()
+        try {
+            val dao = db.focusSessionDao()
+            val repository = StatisticsRepository(dao)
+            val task = db.taskDao().insert(TaskEntity(title = "跨夜", targetMinutes = 120, createdAt = 1, updatedAt = 1))
+            val monday = LocalDate.of(2024, 1, 1)
+            val midnight = monday.atStartOfDay(zone).toInstant().toEpochMilli()
+            val session = row(1, 7200).session.copy(taskId = task, startTime = midnight - 3600000,
+                endTime = midnight + 3600000, plannedSeconds = 7200)
+            dao.insert(session)
+            for (day in listOf(monday.minusDays(1), monday)) {
+                val range = statisticsRange(day, StatisticsPeriod.DAY, zone)
+                val stats = repository.statistics(range).first()
+                assertEquals(listOf(session), stats.sessions)
+                assertEquals(3600L, stats.totals.focusSeconds)
+                assertEquals(3600L, stats.hours[if (day == monday) 0 else 23].focusSeconds)
+                assertEquals(3600L, stats.taskDistribution.single().focusSeconds)
+                assertEquals(3600L, repository.focusSeconds(range, task).first())
+                val todo = repository.todoSummary(range).first()
+                assertEquals(3600L, todo.focusSeconds)
+                assertEquals(mapOf(task to 1), todo.taskSessions)
+                val goals = repository.learningGoals(day, zone, 120, 600).first()
+                assertEquals(3600L, goals.daily.focusSeconds)
+                assertEquals(3600L, goals.weekly.focusSeconds)
+                for (period in listOf(StatisticsPeriod.WEEK, StatisticsPeriod.MONTH, StatisticsPeriod.YEAR)) {
+                    val result = repository.statistics(statisticsRange(day, period, zone)).first()
+                    assertEquals(3600L, result.totals.focusSeconds)
+                    assertEquals(3600L, result.days.single { it.date == day }.totals.focusSeconds)
+                }
+            }
+            val both = StatisticsRange(monday.minusDays(1), monday.plusDays(1), zone)
+            val study = repository.taskStudy(task, both).first()
+            assertEquals(2, study.focusedDays)
+            assertEquals(1, study.trend.totals.sessions)
+            assertEquals(1, study.trend.totals.pomodoros)
+            assertEquals(listOf(3600L, 3600L), study.trend.days.map { it.totals.focusSeconds })
+            assertEquals(2, repository.habits(monday, zone).first().currentStreak)
+            dao.update(session.copy(endTime = midnight))
+            assertTrue(repository.statistics(statisticsRange(monday, StatisticsPeriod.DAY, zone)).first().sessions.isEmpty())
+        } finally { db.close() }
+    }
+
+    @Test fun midnightRoundingPreservesShortPortionsAndEffectiveTotal() {
+        val first = statisticsRange(date, StatisticsPeriod.DAY, zone)
+        val second = statisticsRange(date.plusDays(1), StatisticsPeriod.DAY, zone)
+        val original = row(1, 301)
+        val overnight = original.copy(session = original.session.copy(startTime = first.endMillis - 300000,
+            endTime = first.endMillis + 300000))
+        assertEquals(150L, summarizeStatistics(listOf(overnight), first).totals.focusSeconds)
+        assertEquals(151L, summarizeStatistics(listOf(overnight), second).totals.focusSeconds)
+        val short = overnight.copy(session = overnight.session.copy(focusSeconds = 300))
+        assertEquals(0L, summarizeStatistics(listOf(short), second).totals.focusSeconds)
     }
 
     @Test fun lightweightTotalsMatchFullStatisticsAndTaskFilter() = runBlocking {
