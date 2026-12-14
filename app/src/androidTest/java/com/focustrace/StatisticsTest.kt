@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.focustrace.data.local.FocusTraceDatabase
 import com.focustrace.data.local.entity.*
+import com.focustrace.data.repository.StatisticsRepository
 import com.focustrace.statistics.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -147,6 +148,37 @@ class StatisticsTest {
         val habits = summarizeHabits(listOf(first.session, second.session), date, zone, taskId = 7)
         assertEquals(1, habits.currentStreak)
         assertEquals(1, habits.focusedDaysInMonth)
+    }
+
+    @Test fun lightweightTotalsMatchFullStatisticsAndTaskFilter() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), FocusTraceDatabase::class.java).build()
+        try {
+            val dao = db.focusSessionDao()
+            val repository = StatisticsRepository(dao)
+            val range = statisticsRange(date, StatisticsPeriod.DAY, zone)
+            val nextDay = statisticsRange(date.plusDays(1), StatisticsPeriod.DAY, zone)
+            val taskId = db.taskDao().insert(TaskEntity(title = "测试", targetMinutes = 25, createdAt = 1, updatedAt = 1))
+            assertEquals(0L, repository.focusSeconds(range).first())
+            assertTrue(repository.todoSummary(range).first().taskSessions.isEmpty())
+
+            dao.insert(row(1, 300).session.copy(taskId = taskId))
+            dao.insert(row(2, 301).session.copy(taskId = taskId))
+            dao.insert(row(3, 600).session.copy(taskId = taskId, source = "MANUAL"))
+            dao.insert(row(4, 420).session.copy(status = 3))
+            dao.insert(row(5, 500).session.copy(taskId = taskId, status = 2))
+            dao.insert(row(6, 800).session.copy(taskId = taskId, endTime = null))
+            dao.insert(row(7, 900).session.copy(startTime = range.endMillis, endTime = range.endMillis + 900_000))
+
+            val todo = repository.todoSummary(range).first()
+            assertEquals(1321L, todo.focusSeconds)
+            assertEquals(mapOf(taskId to 2), todo.taskSessions)
+            for (filter in listOf(null, taskId)) {
+                val full = repository.statistics(range, filter).first().totals.focusSeconds
+                assertEquals(if (filter == null) 1321L else 901L, full)
+                assertEquals(full, repository.focusSeconds(range, filter).first())
+                assertEquals(full, repository.dashboard(nextDay, StatisticsPeriod.DAY, filter).first().previousFocusSeconds)
+            }
+        } finally { db.close() }
     }
 
     @Test fun roomStatisticsObserveUpdatedRecords() = runBlocking {

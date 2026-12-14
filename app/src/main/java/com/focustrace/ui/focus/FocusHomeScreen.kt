@@ -1,5 +1,6 @@
 package com.focustrace.ui.focus
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -33,6 +34,7 @@ import com.focustrace.ui.components.*
 import kotlinx.coroutines.delay
 import com.focustrace.statistics.isValidFocusSession
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FocusHomeScreen(
     viewModel: FocusViewModel,
@@ -69,43 +71,34 @@ fun FocusHomeScreen(
                     Spacer(Modifier.width(8.dp))
                     Text(backLabel, color = if (immersive) Color.White else MaterialTheme.colorScheme.primary)
                 }
-                state.lifecycleError?.let { Text(it, color = MaterialTheme.colorScheme.errorContainer) }
-                state.error?.let { Text(it, color = MaterialTheme.colorScheme.errorContainer) }
-                LiveTimer(viewModel, s, state.tasks.firstOrNull { it.id == s.taskId }?.title
-                    ?: s.taskTitleSnapshot ?: "自由专注", immersive)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (s.status == 1) Button(onClick = viewModel::pause, enabled = !state.busy,
-                        modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("focus-pause")) { Text("暂停") }
-                    if (s.status == 2) Button(onClick = viewModel::resume, enabled = !state.busy,
-                        modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("focus-resume")) { Text("继续专注") }
-                    if (s.status == 3) Spacer(Modifier.weight(1f))
-                    OutlinedButton(onClick = { confirmEnd = true }, enabled = !state.busy,
-                        modifier = Modifier.weight(1f).heightIn(min = 52.dp),
-                        colors = if (immersive) ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
-                            else ButtonDefaults.outlinedButtonColors()) {
-                        Text(if (s.status == 3) "结束休息" else "结束专注")
+                listOfNotNull(state.lifecycleError, state.error).distinct().forEach { message ->
+                    Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium) {
+                        Text(message, Modifier.fillMaxWidth().padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer)
                     }
                 }
+                LiveTimer(viewModel, s, state.tasks.firstOrNull { it.id == s.taskId }?.title
+                    ?: s.taskTitleSnapshot ?: "自由专注", immersive)
+                FocusActions(s.status, state.busy, immersive, onPause = viewModel::pause,
+                    onResume = viewModel::resume, onEnd = { confirmEnd = true })
                 FocusAudioControls(viewModel, immersive, focusing = s.status == 1)
                 Surface(shape = MaterialTheme.shapes.large,
                     color = if (immersive) Color.Black.copy(alpha = 0.42f) else MaterialTheme.colorScheme.surface,
                     modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("本轮分心", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = foreground)
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        FlowRow(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("本轮分心", Modifier.padding(end = 12.dp), style = MaterialTheme.typography.titleSmall, color = foreground)
                             Text("${s.distractionCount} 次 · ${com.focustrace.focus.formatDistractionDuration(s.distractionSeconds)}",
                                 style = MaterialTheme.typography.bodyMedium, color = foreground)
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { showDistractions = true }, contentPadding = PaddingValues(0.dp)) {
-                                Text("查看记录", color = if (immersive) Color.White else MaterialTheme.colorScheme.primary)
-                            }
+                        HorizontalDivider(color = if (immersive) Color.White.copy(alpha = .2f) else MaterialTheme.colorScheme.outlineVariant)
+                        val links = ButtonDefaults.textButtonColors(contentColor = if (immersive) Color.White else MaterialTheme.colorScheme.primary)
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            TextButton(onClick = { showDistractions = true }, colors = links,
+                                contentPadding = PaddingValues(end = 12.dp)) { Text("查看记录") }
                             TextButton(onClick = { showThreshold = true }, enabled = !state.busy,
-                                contentPadding = PaddingValues(0.dp)) {
-                                Text("分心判定：${state.settings.distractionThreshold} 秒",
-                                    color = if (immersive) Color.White else MaterialTheme.colorScheme.primary)
+                                colors = links, contentPadding = PaddingValues(0.dp)) {
+                                Text("分心判定：${state.settings.distractionThreshold} 秒")
                             }
                         }
                     }
@@ -121,7 +114,7 @@ fun FocusHomeScreen(
                                 .toggleable(state.phoneStudyEnabled, enabled = !state.busy, role = Role.Switch,
                                     onValueChange = viewModel::setPhoneStudy)
                                 .testTag("phone-study-mode")
-                                .padding(horizontal = 18.dp, vertical = 12.dp),
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -160,6 +153,37 @@ fun FocusHomeScreen(
     if (confirmEnd) AlertDialog(onDismissRequest = { confirmEnd = false }, title = { Text("结束本轮？") }, text = { Text("超过 5 分钟的专注会生成记录。") },
         confirmButton = { TextButton(enabled = !state.busy, onClick = { confirmEnd = false; viewModel.finish() }) { Text("确认结束") } },
         dismissButton = { TextButton(onClick = { confirmEnd = false }) { Text("取消") } })
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FocusActions(status: Int, busy: Boolean, immersive: Boolean,
+    onPause: () -> Unit, onResume: () -> Unit, onEnd: () -> Unit) {
+    val foreground = if (immersive) Color.White else MaterialTheme.colorScheme.onSurface
+    val padding = PaddingValues(12.dp)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Allow space for an icon and four scaled Chinese characters in each button.
+        val minButtonWidth = 60.dp + with(LocalDensity.current) { 64.sp.toDp() }
+        FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = if (maxWidth >= minButtonWidth * 2 + 12.dp) 2 else 1,
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val action = Modifier.weight(1f).heightIn(min = 52.dp)
+            if (status != 3) {
+                val paused = status == 2
+                Button(onClick = if (paused) onResume else onPause, enabled = !busy, contentPadding = padding,
+                    modifier = action.testTag(if (paused) "focus-resume" else "focus-pause")) {
+                    Icon(if (paused) Icons.Outlined.PlayArrow else Icons.Outlined.PauseCircleOutline,
+                        contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (paused) "继续专注" else "暂停")
+                }
+            }
+            OutlinedButton(onClick = onEnd, enabled = !busy, modifier = action, contentPadding = padding,
+                border = BorderStroke(1.dp, foreground.copy(alpha = if (immersive) .6f else .25f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = foreground)) {
+                Text(if (status == 3) "结束休息" else "结束专注")
+            }
+        }
+    }
 }
 
 @Composable

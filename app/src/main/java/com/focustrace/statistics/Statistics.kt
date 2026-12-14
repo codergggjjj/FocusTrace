@@ -53,7 +53,7 @@ data class TaskFocusDistribution(val taskId: Long?, val title: String, val focus
 data class StatisticsSummary(val range: StatisticsRange, val totals: StatisticsTotals,
     val days: List<DailyStatistics>, val sessions: List<com.focustrace.data.local.entity.FocusSessionEntity>,
     val hours: List<StatisticsTotals> = emptyList(), val taskDistribution: List<TaskFocusDistribution> = emptyList())
-data class StatisticsDashboard(val current: StatisticsSummary, val previous: StatisticsSummary)
+data class StatisticsDashboard(val current: StatisticsSummary, val previousFocusSeconds: Long)
 
 data class HabitStatistics(val currentStreak: Int, val longestStreak: Int, val focusedDaysInMonth: Int, val monthDaysSoFar: Int)
 

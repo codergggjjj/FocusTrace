@@ -41,7 +41,7 @@ class TodoViewModel(private val container: com.focustrace.data.AppContainer) : V
         }
     }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), replay = 1)
     private val todayStatistics = todayRange.onEach { repository.refreshRepeats() }.distinctUntilChanged()
-        .flatMapLatest(container.statisticsRepository::statistics)
+        .flatMapLatest(container.statisticsRepository::todoSummary)
     private val goalTargets = container.settingsRepository.settings
         .map { it.dailyGoalMinutes to it.weeklyGoalMinutes }.distinctUntilChanged()
     val learningGoals = combine(todayRange.distinctUntilChanged(), goalTargets) { range, targets -> range to targets }
@@ -63,9 +63,8 @@ class TodoViewModel(private val container: com.focustrace.data.AppContainer) : V
     val uiState = combine(repository.allTasks, container.database.focusSessionDao().observeLatest(),
         container.database.focusSessionDao().observeLatestValidReportId(), container.settingsRepository.settings,
         todayStatistics) { tasks, session, reportId, settings, statistics ->
-        TodoData(tasks, session?.takeIf { it.status in listOf(1, 2, 3) }, reportId, settings.pomodoroMinutes,
-            statistics.totals.focusSeconds,
-            statistics.taskDistribution.mapNotNull { item -> item.taskId?.let { it to item.sessions } }.toMap())
+        TodoData(tasks, session?.takeIf { it.status in 1..3 }, reportId, settings.pomodoroMinutes,
+            statistics.focusSeconds, statistics.taskSessions)
     }
         .asLoadState().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LoadState.Loading)
     private val _busy = MutableStateFlow(false)

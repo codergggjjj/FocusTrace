@@ -13,7 +13,7 @@
 
 目标保存到现有 Preferences DataStore 的 `daily_goal_minutes`、`weekly_goal_minutes`。首页另用两个日期键原子登记已经播放过的每日／每周达标动效，继续复用原有 Room 记录。
 
-进度由现有 `StatisticsRepository.statistics` 聚合结果转换得出，不另存累计或达标状态。普通计时和手动记录都参与；仅计入已有结束时间、状态为休息或结束、有效专注严格大于 300 秒的记录。分心和暂停已由原计时逻辑从有效专注扣除。
+进度由 Room 在一次周范围查询中同时汇总今日和本周的有效专注秒数，与完整统计共用筛选条件，不另存累计或达标状态。普通计时和手动记录都参与；仅计入已有结束时间、状态为休息或结束、有效专注严格大于 300 秒的记录。分心和暂停已由原计时逻辑从有效专注扣除。
 
 日期使用设备时区，本周从周一零点至下周一零点，采用半开区间。跨日整轮仍按开始日归属，保持现有统计口径。`StatisticsViewModel` 复用日历 Flow，在日期或时区变化后刷新；增删改记录由 Room Flow 推动更新。两个目标都关闭时跳过新增周查询；无关设置变化和历史筛选不触发目标查询重建。
 
@@ -23,7 +23,7 @@
 
 - `SettingsDataStore.kt`、`SettingsRepository.kt`：默认值、范围校验和目标持久化。
 - `LearningGoals.kt`：目标进度、剩余量、百分比和达标状态模型。
-- `StatisticsRepository.kt`：从原统计结果生成今日 / 本周目标进度。
+- `FocusSessionDao.kt`、`StatisticsRepository.kt`：汇总有效时长并生成今日 / 本周目标进度。
 - `LearningGoalsEditor.kt`：共用设置窗口及简洁时长显示。
 - `ProfileScreen.kt`、`SettingsViewModel.kt`：设置入口与保存。
 - `LearningGoalsCard.kt`、`StatisticsScreen.kt`、`StatisticsViewModel.kt`：进度卡片、观察状态和页内设置。

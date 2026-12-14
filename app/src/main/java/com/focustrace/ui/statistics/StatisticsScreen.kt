@@ -171,7 +171,7 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, wide: Boolean, onReport: (L
             }
             is LoadState.Ready -> {
                 item(key = "overview", contentType = "overview", span = { GridItemSpan(maxLineSpan) }) {
-                    StudyOverview(value.value.current, value.value.previous,
+                    StudyOverview(value.value.current, value.value.previousFocusSeconds,
                         onRecords = { showRecords = true }, onDetails = { showDetails = true })
                 }
                 if (wide) trendItem(value.value.current, selection.period, wide)

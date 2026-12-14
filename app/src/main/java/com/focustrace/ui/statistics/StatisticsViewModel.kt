@@ -18,16 +18,13 @@ class StatisticsViewModel(repository: StatisticsRepository,
     private val settingsRepository: com.focustrace.data.repository.SettingsRepository,
     private val savedState: SavedStateHandle = SavedStateHandle()) : ViewModel() {
     val selectedTaskId = savedState.getStateFlow<Long?>("statisticsTaskId", null)
-    val tasks = taskRepository.allTasks.asLoadState()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LoadState.Loading)
-    init {
-        viewModelScope.launch {
-            taskRepository.allTasks.collect { currentTasks ->
-                val selected = selectedTaskId.value
-                if (selected != null && currentTasks.none { it.id == selected }) selectTask(null)
-            }
+    val tasks = taskRepository.allTasks
+        .onEach { currentTasks ->
+            val selected = selectedTaskId.value
+            if (selected != null && currentTasks.none { it.id == selected }) selectTask(null)
         }
-    }
+        .asLoadState()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LoadState.Loading)
     val saving = MutableStateFlow(false)
     val editError = MutableStateFlow<String?>(null)
     fun clearEditError() { editError.value = null }

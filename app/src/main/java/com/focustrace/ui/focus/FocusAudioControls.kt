@@ -8,6 +8,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -66,19 +67,17 @@ internal fun FocusAudioControls(viewModel: FocusViewModel, immersive: Boolean, f
         modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Outlined.MusicNote, contentDescription = null, tint = foreground)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(title, color = foreground,
                         style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(subtitle, color = secondary, style = MaterialTheme.typography.bodySmall,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                TextButton(onClick = { showPlaylist = true },
-                    modifier = Modifier.testTag("focus-audio-playlist")) {
-                    Text("播放列表", color = foreground)
+                IconButton(onClick = { showPlaylist = true }, modifier = Modifier.testTag("focus-audio-playlist")) {
+                    Icon(Icons.AutoMirrored.Outlined.QueueMusic, contentDescription = "播放列表", tint = foreground)
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center,
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = viewModel::previousAudio, enabled = canPrevious,
                     modifier = Modifier.size(48.dp).testTag("focus-audio-previous")) {

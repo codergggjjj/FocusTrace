@@ -11,16 +11,33 @@ import kotlinx.coroutines.flow.flowOf
 import java.time.LocalDate
 import java.time.ZoneId
 
+data class TodoFocusSummary(val focusSeconds: Long, val taskSessions: Map<Long, Int>)
+
 class StatisticsRepository(private val sessions: FocusSessionDao) {
+    fun focusSeconds(range: StatisticsRange, taskId: Long? = null) =
+        sessions.observeFocusSeconds(range.startMillis, range.endMillis, taskId).distinctUntilChanged()
+
+    fun todoSummary(range: StatisticsRange) = sessions.observeTaskTotals(range.startMillis, range.endMillis)
+        .distinctUntilChanged()
+        .map { totals ->
+            // Free focus and deleted tasks contribute time but have no current task card.
+            val counts = buildMap {
+                for (row in totals) row.taskId?.let { put(it, row.sessions) }
+            }
+            TodoFocusSummary(totals.sumOf { it.seconds }, counts)
+        }.flowOn(Dispatchers.Default)
+
     fun learningGoals(today: LocalDate, zone: ZoneId, dailyMinutes: Int, weeklyMinutes: Int): kotlinx.coroutines.flow.Flow<LearningGoalsSummary> {
         val week = statisticsRange(today, StatisticsPeriod.WEEK, zone)
         if (dailyMinutes == 0 && weeklyMinutes == 0) return flowOf(LearningGoalsSummary(today, week.start,
             LearningGoalProgress(0, 0), LearningGoalProgress(0, 0)))
-        return statistics(week).map { summary ->
-            val dailySeconds = summary.days.firstOrNull { it.date == today }?.totals?.focusSeconds ?: 0
-            LearningGoalsSummary(today, week.start, LearningGoalProgress(dailyMinutes, dailySeconds),
-                LearningGoalProgress(weeklyMinutes, summary.totals.focusSeconds))
-        }
+        val day = statisticsRange(today, StatisticsPeriod.DAY, zone)
+        return sessions.observeGoalTotals(week.startMillis, week.endMillis, day.startMillis, day.endMillis)
+            .distinctUntilChanged()
+            .map { totals ->
+                LearningGoalsSummary(today, week.start, LearningGoalProgress(dailyMinutes, totals.dailySeconds),
+                    LearningGoalProgress(weeklyMinutes, totals.weeklySeconds))
+            }
     }
     fun taskStudy(taskId: Long, range: StatisticsRange) = sessions.observeTaskStatistics(taskId)
         .distinctUntilChanged()
@@ -37,7 +54,7 @@ class StatisticsRepository(private val sessions: FocusSessionDao) {
         .map { summarizeStatistics(it, range, taskId) }
         .flowOn(Dispatchers.Default)
     fun dashboard(range: StatisticsRange, period: StatisticsPeriod, taskId: Long? = null) = combine(
-        statistics(range, taskId), statistics(previousStatisticsRange(range, period), taskId)
+        statistics(range, taskId), focusSeconds(previousStatisticsRange(range, period), taskId)
     ) { current, previous -> StatisticsDashboard(current, previous) }
         .flowOn(Dispatchers.Default)
     fun habits(today: LocalDate, zone: ZoneId, taskId: Long? = null) = sessions.observeValidSessions()

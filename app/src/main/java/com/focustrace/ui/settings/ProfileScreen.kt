@@ -15,8 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.focustrace.ui.components.*
 
@@ -150,7 +150,7 @@ private fun SettingsDivider() {
 @Composable
 internal fun SettingRow(icon: ImageVector, title: String, value: String, enabled: Boolean,
     modifier: Modifier = Modifier, onClick: () -> Unit) {
-    ListItem(modifier = modifier.clickable(enabled = enabled, onClick = onClick),
+    ListItem(modifier = modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
         headlineContent = { Text(title, style = MaterialTheme.typography.bodyLarge) },
         supportingContent = { Text(value, style = MaterialTheme.typography.bodySmall) },
@@ -160,11 +160,12 @@ internal fun SettingRow(icon: ImageVector, title: String, value: String, enabled
 
 @Composable
 private fun SettingSwitch(icon: ImageVector, title: String, value: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
-    ListItem(colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
+    ListItem(modifier = Modifier.testTag("profile-$title")
+            .toggleable(value, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
         headlineContent = { Text(title, style = MaterialTheme.typography.bodyLarge) },
         leadingContent = { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
         trailingContent = {
-            Switch(checked = value, onCheckedChange = onChange, enabled = enabled,
-                modifier = Modifier.testTag("profile-$title").semantics { contentDescription = title })
+            Switch(checked = value, onCheckedChange = null, enabled = enabled)
         })
 }

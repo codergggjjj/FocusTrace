@@ -12,7 +12,7 @@ import com.focustrace.statistics.LearningGoalProgress
 import com.focustrace.statistics.StatisticsPeriod
 import com.focustrace.statistics.statisticsRange
 import com.focustrace.data.local.dao.FocusSessionDao
-import com.focustrace.data.local.entity.StatisticsRecord
+import com.focustrace.data.local.dao.GoalFocusTotals
 import com.focustrace.data.repository.TaskRepository
 import com.focustrace.ui.components.LoadState
 import com.focustrace.ui.statistics.StatisticsViewModel
@@ -35,9 +35,9 @@ class LearningGoalsTest {
         val realDao = db.focusSessionDao()
         var fail = true
         val dao = object : FocusSessionDao by realDao {
-            override fun observeStatistics(start: Long, end: Long): Flow<List<StatisticsRecord>> {
+            override fun observeGoalTotals(start: Long, end: Long, dayStart: Long, dayEnd: Long): Flow<GoalFocusTotals> {
                 if (fail) { fail = false; return flow { throw java.io.IOException("临时读取失败") } }
-                return realDao.observeStatistics(start, end)
+                return realDao.observeGoalTotals(start, end, dayStart, dayEnd)
             }
         }
         var vm: StatisticsViewModel? = null

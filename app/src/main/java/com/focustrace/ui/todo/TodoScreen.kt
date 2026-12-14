@@ -204,9 +204,10 @@ fun TodoScreen(viewModel: TodoViewModel, wide: Boolean, onReport: (Long) -> Unit
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TodoFilters(selected: TodoFilter, pending: Int, completed: Int, modifier: Modifier = Modifier, onSelect: (TodoFilter) -> Unit) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TraceFilterChip(selected = selected == TodoFilter.PENDING, onClick = { onSelect(TodoFilter.PENDING) },
             modifier = Modifier.testTag("todo-filter-pending")) { Text("待完成 $pending") }
         TraceFilterChip(selected = selected == TodoFilter.COMPLETED, onClick = { onSelect(TodoFilter.COMPLETED) },

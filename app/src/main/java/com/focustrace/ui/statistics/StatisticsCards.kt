@@ -40,15 +40,15 @@ internal fun compactDuration(seconds: Long): String = when {
 }
 
 @Composable
-internal fun StudyOverview(current: StatisticsSummary, previous: StatisticsSummary,
+internal fun StudyOverview(current: StatisticsSummary, previousFocusSeconds: Long,
     onRecords: () -> Unit, onDetails: () -> Unit) {
     val totals = current.totals
-    val comparison = remember(totals.focusSeconds, previous.totals.focusSeconds) {
+    val comparison = remember(totals.focusSeconds, previousFocusSeconds) {
         when {
-            totals.focusSeconds == 0L && previous.totals.focusSeconds == 0L -> "本期还没有专注记录"
-            previous.totals.focusSeconds == 0L -> "上期暂无记录"
+            totals.focusSeconds == 0L && previousFocusSeconds == 0L -> "本期还没有专注记录"
+            previousFocusSeconds == 0L -> "上期暂无记录"
             else -> {
-                val change = ((totals.focusSeconds - previous.totals.focusSeconds) * 100.0 / previous.totals.focusSeconds).roundToInt()
+                val change = ((totals.focusSeconds - previousFocusSeconds) * 100.0 / previousFocusSeconds).roundToInt()
                 "较上期 ${if (change >= 0) "+" else ""}$change%"
             }
         }

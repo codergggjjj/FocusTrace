@@ -40,7 +40,7 @@ class AppContainer(context: Context) {
             emit(statisticsRange(LocalDate.now(zone), StatisticsPeriod.DAY, zone))
             delay(60_000)
         }
-    }.distinctUntilChanged().flatMapLatest(statisticsRepository::statistics).map { it.totals.focusSeconds }.distinctUntilChanged()
+    }.distinctUntilChanged().flatMapLatest { statisticsRepository.focusSeconds(it) }.distinctUntilChanged()
     internal val studyRoom by lazy { com.focustrace.studyroom.StudyRoomController(
         applicationContext, database.focusSessionDao().observeLatest(), todayTotals, clock, pomodoro::elapsedAt) }
     fun startTimerNotification() = com.focustrace.notification.FocusTimerService.start(applicationContext)

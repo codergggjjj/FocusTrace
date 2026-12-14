@@ -37,7 +37,7 @@ class StatisticsTypographyTest {
             val screenDensity = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(screenDensity.density, fontScale = 1.6f)) {
                 FocusTraceTheme(ThemeMode.DARK) {
-                    Box(Modifier.width(280.dp)) { StudyOverview(total, empty, {}, {}) }
+                    Box(Modifier.width(280.dp)) { StudyOverview(total, 0L, {}, {}) }
                 }
             }
         }
