@@ -2,12 +2,13 @@ package com.focustrace.data.local.dao
 import androidx.room.*
 import com.focustrace.data.local.entity.TaskEntity
 import kotlinx.coroutines.flow.Flow
+import com.focustrace.data.repository.TaskRepeat
 @Dao
 interface TaskDao {
     @Query("SELECT * FROM tasks ORDER BY completed ASC, CASE WHEN completed = 0 THEN sortOrder ELSE 0 END ASC, createdAt DESC, id DESC")
     fun getAll(): Flow<List<TaskEntity>>
-    @Query("SELECT * FROM tasks WHERE completed = 0 ORDER BY sortOrder ASC, createdAt DESC, id DESC")
-    suspend fun pendingInOrder(): List<TaskEntity>
+    @Query("SELECT * FROM tasks ORDER BY sortOrder ASC, createdAt DESC, id DESC")
+    suspend fun tasksForOrdering(): List<TaskEntity>
     @Query("SELECT MIN(sortOrder) FROM tasks WHERE completed = 0")
     suspend fun minimumPendingOrder(): Long?
     @Query("UPDATE tasks SET sortOrder = :position WHERE id = :id AND completed = 0")
@@ -19,7 +20,7 @@ interface TaskDao {
     }
     @Transaction
     suspend fun movePending(id: Long, move: com.focustrace.data.repository.TaskMove) {
-        val pending = pendingInOrder()
+        val pending = TaskRepeat.pending(tasksForOrdering(), java.time.LocalDate.now())
         val index = pending.indexOfFirst { it.id == id }
         if (index < 0) return
         val target = when (move) {
@@ -48,14 +49,20 @@ interface TaskDao {
     suspend fun repeatingTasks(): List<TaskEntity>
     @Transaction
     suspend fun refreshRepeats(date: java.time.LocalDate, now: Long) {
-        for (task in repeatingTasks()) {
-            val last = task.repeatLastDate?.let(java.time.LocalDate::parse)
-                ?: java.time.Instant.ofEpochMilli(task.createdAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
-            if (date > last && com.focustrace.data.repository.TaskRepeat.due(task.repeatType, date)) {
+        for (group in TaskRepeat.groups(repeatingTasks())) {
+            val task = group.minBy { it.id }
+            if (!TaskRepeat.due(task.repeatType, date)) continue
+            val outdated = group.filter { template ->
+                val last = template.repeatLastDate?.let(java.time.LocalDate::parse)
+                    ?: java.time.Instant.ofEpochMilli(template.createdAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                date > last
+            }
+            if (outdated.size == group.size) {
                 insertAtTop(task.copy(id = 0, completed = false, repeatType = "NONE", reminderTime = null,
                     repeatLastDate = null, repeatParentId = task.id, repeatDate = date.toString(), createdAt = now, updatedAt = now))
-                update(task.copy(repeatLastDate = date.toString()))
             }
+            // Advance all matching cursors, even if today's copy was completed or removed.
+            outdated.forEach { update(it.copy(repeatLastDate = date.toString())) }
         }
     }
     @Transaction

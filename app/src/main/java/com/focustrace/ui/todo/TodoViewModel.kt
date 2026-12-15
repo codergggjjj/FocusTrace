@@ -14,7 +14,7 @@ import java.time.ZoneId
 import java.io.IOException
 import com.focustrace.statistics.*
 
-data class TodoData(val tasks: List<TaskEntity>, val activeSession: FocusSessionEntity?, val reportId: Long?,
+data class TodoData(val tasks: List<TaskEntity>, val pending: List<TaskEntity>, val activeSession: FocusSessionEntity?, val reportId: Long?,
     val defaultMinutes: Int, val todayFocusSeconds: Long, val todayTaskSessions: Map<Long, Int>)
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class TodoViewModel(private val container: com.focustrace.data.AppContainer) : ViewModel() {
@@ -41,7 +41,7 @@ class TodoViewModel(private val container: com.focustrace.data.AppContainer) : V
         }
     }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), replay = 1)
     private val todayStatistics = todayRange.onEach { repository.refreshRepeats() }.distinctUntilChanged()
-        .flatMapLatest(container.statisticsRepository::todoSummary)
+        .flatMapLatest { range -> container.statisticsRepository.todoSummary(range).map { range.start to it } }
     private val goalTargets = container.settingsRepository.settings
         .map { it.dailyGoalMinutes to it.weeklyGoalMinutes }.distinctUntilChanged()
     val learningGoals = combine(todayRange.distinctUntilChanged(), goalTargets) { range, targets -> range to targets }
@@ -63,8 +63,9 @@ class TodoViewModel(private val container: com.focustrace.data.AppContainer) : V
     val uiState = combine(repository.allTasks, container.database.focusSessionDao().observeLatest(),
         container.database.focusSessionDao().observeLatestValidReportId(), container.settingsRepository.settings,
         todayStatistics) { tasks, session, reportId, settings, statistics ->
-        TodoData(tasks, session?.takeIf { it.status in 1..3 }, reportId, settings.pomodoroMinutes,
-            statistics.focusSeconds, statistics.taskSessions)
+        val (date, summary) = statistics
+        TodoData(tasks, com.focustrace.data.repository.TaskRepeat.pending(tasks, date), session?.takeIf { it.status in 1..3 }, reportId, settings.pomodoroMinutes,
+            summary.focusSeconds, summary.taskSessions)
     }
         .asLoadState().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LoadState.Loading)
     private val _busy = MutableStateFlow(false)

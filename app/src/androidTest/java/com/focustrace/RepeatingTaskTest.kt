@@ -71,6 +71,36 @@ class RepeatingTaskTest {
             assertEquals(1,dao.getAll().first().size)
         } finally { db.close() }
     }
+    @Test fun pendingHidesOldCopiesAndCollapsesMatchingRulesWithoutDeletingHistory() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), FocusTraceDatabase::class.java).build()
+        try {
+            val dao = db.taskDao()
+            val date = LocalDate.of(2026, 12, 15)
+            val root = TaskEntity(title = "编译原理", targetMinutes = 25, repeatType = "DAILY",
+                createdAt = 1, updatedAt = 1, repeatLastDate = "2026-12-13")
+            val first = dao.insert(root)
+            val second = dao.insert(root)
+            val plain = dao.insert(root.copy(repeatType = "NONE"))
+            val old = root.copy(repeatType = "NONE", repeatParentId = first, repeatDate = "2026-12-14")
+            dao.insert(old)
+            val copy = old.copy(repeatDate = date.toString())
+            dao.insert(copy)
+            dao.insert(copy.copy(repeatParentId = second))
+            val today = TaskRepeat.pending(dao.getAll().first(), date)
+            assertEquals(2, today.size)
+            assertTrue(today.any { it.id == plain })
+            dao.update(today.single { it.id != plain }.copy(completed = true))
+            assertEquals(listOf(plain), TaskRepeat.pending(dao.getAll().first(), date).map { it.id })
+            val tomorrow = date.plusDays(1)
+            repeat(2) { dao.refreshRepeats(tomorrow, 3) }
+            val rows = dao.getAll().first()
+            assertEquals(7, rows.size)
+            assertEquals(1, rows.count { it.repeatDate == tomorrow.toString() })
+            assertEquals(2, TaskRepeat.pending(rows, tomorrow).size)
+            assertEquals(2, TaskRepeat.pending(rows + copy.copy(id = 99, timerType = 1), date).size)
+        } finally { db.close() }
+    }
+
     @Test fun backupPreservesRepeatCursorAndAcceptsOlderTasks() {
         val task = TaskEntity(id=1,title="阅读",targetMinutes=25,createdAt=1,updatedAt=1,
             repeatType="DAILY",repeatLastDate="2026-10-04")

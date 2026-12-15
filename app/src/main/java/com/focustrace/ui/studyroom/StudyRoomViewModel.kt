@@ -22,8 +22,7 @@ internal class StudyRoomViewModel(private val container: AppContainer) : ViewMod
         .map { it?.status in listOf(1, 2, 3) }.distinctUntilChanged()
     val choices = container.taskRepository.allTasks.onStart { container.taskRepository.refreshRepeats() }
         .map { tasks ->
-            val today = java.time.LocalDate.now().toString()
-            tasks.filter { !it.completed && (it.repeatDate == null || it.repeatDate == today) }
+            com.focustrace.data.repository.TaskRepeat.pending(tasks, java.time.LocalDate.now())
         }
     val defaultMinutes = container.settingsRepository.settings.map { it.pomodoroMinutes }.distinctUntilChanged()
     val starting = MutableStateFlow(false)

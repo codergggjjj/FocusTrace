@@ -17,6 +17,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.*
@@ -69,9 +70,14 @@ fun TodoScreen(viewModel: TodoViewModel, wide: Boolean, onReport: (Long) -> Unit
     val goalsVisible by remember { derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.key == "learning-goals" } } }
     val expandedFab by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 80 } }
     val readyData = (state as? LoadState.Ready)?.value
-    val completedCount = remember(readyData?.tasks) { readyData?.tasks?.count { it.completed } ?: 0 }
-    val visibleTasks = remember(readyData?.tasks, filter) {
-        readyData?.tasks.orEmpty().filter { if (filter == TodoFilter.PENDING) !it.completed else it.completed }
+    var manageRepeats by rememberSaveable { mutableStateOf(false) }
+    val completedTasks = remember(readyData?.tasks) { readyData?.tasks.orEmpty().filter { it.completed } }
+    val visibleTasks = if (filter == TodoFilter.PENDING) readyData?.pending.orEmpty() else completedTasks
+    val repeats = remember(readyData?.tasks, readyData?.pending) {
+        val visibleIds = readyData?.pending.orEmpty().mapTo(hashSetOf()) { it.id }
+        readyData?.tasks.orEmpty().filter {
+            it.repeatType != "NONE" || (it.repeatDate != null && !it.completed && it.id !in visibleIds)
+        }.sortedBy { it.repeatParentId != null }
     }
     val openNewTask = remember(busy) { { if (!busy) { editingId = null; editorOpen = true } } }
     val onEditTask = remember { { id: Long -> editingId = id; editorOpen = true } }
@@ -99,6 +105,9 @@ fun TodoScreen(viewModel: TodoViewModel, wide: Boolean, onReport: (Long) -> Unit
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("待办", Modifier.weight(1f), style = if (warm) MaterialTheme.typography.headlineLarge
                         else MaterialTheme.typography.headlineMedium)
+                        if (repeats.isNotEmpty()) IconButton(onClick = { manageRepeats = true }) {
+                            Icon(Icons.Outlined.Repeat, contentDescription = "管理重复待办")
+                        }
                         readyData?.reportId?.let { id ->
                             TextButton(onClick = { onReport(id) }) {
                                 Icon(Icons.Outlined.BarChart, null, Modifier.size(18.dp))
@@ -113,8 +122,8 @@ fun TodoScreen(viewModel: TodoViewModel, wide: Boolean, onReport: (Long) -> Unit
                     is LoadState.Error -> item(key = "error") { Text(current.message, color = MaterialTheme.colorScheme.error) }
                     is LoadState.Ready -> {
                         val data = current.value
-                        val completed = completedCount
-                        val pending = data.tasks.size - completedCount
+                        val completed = completedTasks.size
+                        val pending = data.pending.size
                         if (!wide) item(key = "learning-goals", contentType = "summary") {
                             HomeLearningGoals(learningGoals, data.todayFocusSeconds, goalsVisible,
                                 onEdit = onEditGoals, claimCelebration = viewModel::claimGoalCelebration)
@@ -140,7 +149,7 @@ fun TodoScreen(viewModel: TodoViewModel, wide: Boolean, onReport: (Long) -> Unit
                             }
                         }
                         if (visibleTasks.isEmpty()) item(key = "empty-${filter.name}", contentType = "empty") {
-                            TodoEmptyState(filter, data.tasks.isEmpty(), openNewTask)
+                            TodoEmptyState(filter, pending == 0 && completed == 0, openNewTask)
                         }
                         items(visibleTasks, key = { it.id }, contentType = { "task" }) { task ->
                             TaskCard(task = task, todaySessions = data.todayTaskSessions[task.id] ?: 0,
@@ -163,7 +172,29 @@ fun TodoScreen(viewModel: TodoViewModel, wide: Boolean, onReport: (Long) -> Unit
 
     val data = readyData
     if (data != null) {
-        if (sorting) TaskOrderDialog(data.tasks.filterNot { it.completed }, busy,
+        if (manageRepeats) AlertDialog(
+            onDismissRequest = { manageRepeats = false },
+            title = { Text("管理重复待办") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    items(repeats, key = { it.id }) { task ->
+                        ListItem(
+                            headlineContent = { Text(task.title) },
+                            supportingContent = {
+                                Text(task.repeatDate?.let { "未完成 · $it" }
+                                    ?: "重复规则 · ${com.focustrace.data.repository.TaskRepeat.label(task.repeatType)} · #${task.id}")
+                            },
+                            modifier = Modifier.clickable(enabled = !busy) {
+                                manageRepeats = false
+                                onEditTask(task.id)
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { manageRepeats = false }) { Text("关闭") } }
+        )
+        if (sorting) TaskOrderDialog(data.pending, busy,
             onMove = viewModel::movePending, onDismiss = { sorting = false })
         if (editorOpen) {
             val original = data.tasks.firstOrNull { it.id == editingId }

@@ -2,7 +2,7 @@
 
 记录每一次专注，也看见每一次分心。
 
-[下载 FocusTrace v1.0.29 APK](https://github.com/codergggjjj/FocusTrace/releases/download/v1.0.29/FocusTrace-v1.0.29-performance.apk) · [发布范围与说明](docs/release-v1.0.29.md)
+[下载 FocusTrace v1.0.30 APK](https://github.com/codergggjjj/FocusTrace/releases/download/v1.0.30/FocusTrace-v1.0.30-performance.apk) · [发布范围与说明](docs/release-v1.0.30.md)
 
 此版本使用 debug 签名，面向 Android 8.0 及以上，按当前已实现功能发布。
 
@@ -122,7 +122,7 @@ docs/                阶段说明与验证结果
 
 “我的 → 应用更新”显示当前安装版本，可打开 GitHub 最新发布页查看更新说明并下载 APK。下载后使用相同签名的安装包覆盖更新以保留数据；这是手动更新入口，不自动检查版本或下载安装包，详见 [应用更新入口](docs/app-updates.md)。
 
-待办支持每天、工作日或指定星期重复。打开待办页时生成当天任务，同日防重、不补建错过日期；关闭原待办重复规则可停止后续生成。详见 [重复待办](docs/repeating-tasks.md)。
+待办支持每天、工作日或指定星期重复。待完成列表只显示当日的重复任务，相同规则只生成一份。点击待办页顶部的重复图标，可管理规则或查看往日未完成的重复任务。普通待办继续保留。详见 [重复待办](docs/repeating-tasks.md)。
 
 浅色和深色沿用粉白与浅蓝配色。「我的 → 主题」也可选择「暖绿手账」，采用暖米白、森林绿和琥珀色。主题选中后立即应用并保存在本机，详见 [视觉优化说明](docs/ui-polish.md)。
 
