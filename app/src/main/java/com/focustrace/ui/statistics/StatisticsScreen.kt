@@ -48,7 +48,7 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, wide: Boolean, onReport: (L
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var deletingId by rememberSaveable { mutableStateOf<Long?>(null) }
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
-    val selectedTaskId by viewModel.selectedTaskId.collectAsStateWithLifecycle()
+    val selectedTitle by viewModel.selectedTitle.collectAsStateWithLifecycle()
     val busy by viewModel.saving.collectAsStateWithLifecycle()
     val editError by viewModel.editError.collectAsStateWithLifecycle()
     if (editingGoals) (learningGoals as? LoadState.Ready)?.value?.let { goals ->
@@ -157,7 +157,7 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, wide: Boolean, onReport: (L
                     }
                     if (taskList.isNotEmpty()) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))
-                        StatisticsTaskFilter(taskList, selectedTaskId, viewModel::selectTask)
+                        StatisticsTaskFilter(taskList, selectedTitle, viewModel::selectTask)
                     }
                 }
             }
@@ -229,18 +229,19 @@ private fun LazyGridScope.trendItem(summary: StatisticsSummary, period: Statisti
 }
 
 @Composable
-private fun StatisticsTaskFilter(tasks: List<com.focustrace.data.local.entity.TaskEntity>, selectedTaskId: Long?,
-    onSelect: (Long?) -> Unit) {
+private fun StatisticsTaskFilter(tasks: List<com.focustrace.data.local.entity.TaskEntity>, selectedTitle: String?,
+    onSelect: (String?) -> Unit) {
+    val filters = remember(tasks) { tasks.distinctBy { it.title.trim() } }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("筛选待办", style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             item(key = "all") {
-                TraceFilterChip(selected = selectedTaskId == null, onClick = { onSelect(null) },
+                TraceFilterChip(selected = selectedTitle == null, onClick = { onSelect(null) },
                     modifier = Modifier.testTag("statistics-filter-all")) { Text("全部") }
             }
-            items(tasks, key = { it.id }, contentType = { "task-filter" }) { task ->
-                TraceFilterChip(selected = selectedTaskId == task.id, onClick = { onSelect(task.id) },
+            items(filters, key = { "title:${it.title.trim()}" }, contentType = { "task-filter" }) { task ->
+                TraceFilterChip(selected = selectedTitle == task.title.trim(), onClick = { onSelect(task.title.trim()) },
                     modifier = Modifier.widthIn(max = 180.dp).testTag("statistics-filter-${task.id}")) {
                     Text(task.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

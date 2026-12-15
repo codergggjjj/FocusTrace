@@ -14,8 +14,8 @@ import java.time.ZoneId
 data class TodoFocusSummary(val focusSeconds: Long, val taskSessions: Map<Long, Int>)
 
 class StatisticsRepository(private val sessions: FocusSessionDao) {
-    fun focusSeconds(range: StatisticsRange, taskId: Long? = null) =
-        sessions.observeFocusSeconds(range.startMillis, range.endMillis, taskId).distinctUntilChanged()
+    fun focusSeconds(range: StatisticsRange, taskId: Long? = null, title: String? = null) =
+        sessions.observeFocusSeconds(range.startMillis, range.endMillis, taskId, title).distinctUntilChanged()
 
     fun todoSummary(range: StatisticsRange) = sessions.observeTaskTotals(range.startMillis, range.endMillis)
         .distinctUntilChanged()
@@ -50,15 +50,15 @@ class StatisticsRepository(private val sessions: FocusSessionDao) {
         }.flowOn(Dispatchers.Default)
     fun sessionsBetween(start: Long, end: Long) = sessions.getSessionsBetween(start, end)
     fun statistics(range: StatisticsRange) = statistics(range, null)
-    fun statistics(range: StatisticsRange, taskId: Long?) = sessions.observeStatistics(range.startMillis, range.endMillis)
+    fun statistics(range: StatisticsRange, taskId: Long?, title: String? = null) = sessions.observeStatistics(range.startMillis, range.endMillis, title)
         .distinctUntilChanged()
         .map { summarizeStatistics(it, range, taskId) }
         .flowOn(Dispatchers.Default)
-    fun dashboard(range: StatisticsRange, period: StatisticsPeriod, taskId: Long? = null) = combine(
-        statistics(range, taskId), focusSeconds(previousStatisticsRange(range, period), taskId)
+    fun dashboard(range: StatisticsRange, period: StatisticsPeriod, taskId: Long? = null, title: String? = null) = combine(
+        statistics(range, taskId, title), focusSeconds(previousStatisticsRange(range, period), taskId, title)
     ) { current, previous -> StatisticsDashboard(current, previous) }
         .flowOn(Dispatchers.Default)
-    fun habits(today: LocalDate, zone: ZoneId, taskId: Long? = null) = sessions.observeValidSessions()
+    fun habits(today: LocalDate, zone: ZoneId, taskId: Long? = null, title: String? = null) = sessions.observeValidSessions(title)
         .distinctUntilChanged()
         .map { summarizeHabits(it, today, zone, taskId) }
         .flowOn(Dispatchers.Default)

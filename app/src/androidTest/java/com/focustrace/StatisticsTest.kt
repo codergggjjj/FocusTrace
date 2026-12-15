@@ -205,6 +205,37 @@ class StatisticsTest {
         assertEquals(0L, summarizeStatistics(listOf(short), second).totals.focusSeconds)
     }
 
+    @Test fun sameTitleIncludesAllCopiesButPreservesIndividualReports() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), FocusTraceDatabase::class.java).build()
+        try {
+            val dao = db.focusSessionDao()
+            val repo = StatisticsRepository(dao)
+            val task = TaskEntity(title = "编译原理", targetMinutes = 25, createdAt = 1, updatedAt = 1)
+            val root = db.taskDao().insert(task.copy(repeatType = "DAILY"))
+            val child = db.taskDao().insert(task.copy(repeatParentId = root, repeatDate = date.toString()))
+            val other = db.taskDao().insert(task.copy(title = "Android"))
+            val day = statisticsRange(date, StatisticsPeriod.DAY, zone)
+            dao.insert(row(1, 600).session.copy(taskId = root, taskTitleSnapshot = "原名称"))
+            dao.insert(row(2, 900).session.copy(taskId = child, taskTitleSnapshot = task.title, source = "MANUAL"))
+            dao.insert(row(3, 1200).session.copy(taskId = other, taskTitleSnapshot = "Android"))
+            dao.insert(row(4, 300).session.copy(taskId = root))
+            dao.insert(row(5, 450).session.copy(taskId = child, startTime = day.startMillis - 450000,
+                endTime = day.startMillis, taskTitleSnapshot = task.title))
+            val dashboard = repo.dashboard(day, StatisticsPeriod.DAY, title = task.title).first()
+            assertEquals(450L, dashboard.previousFocusSeconds)
+            assertEquals(1500L, dashboard.current.totals.focusSeconds)
+            assertEquals(2, dashboard.current.totals.sessions)
+            assertEquals("原名称", dashboard.current.sessions.single { it.id == 1L }.taskTitleSnapshot)
+            assertEquals(2, repo.habits(date, zone, title = task.title).first().currentStreak)
+            val all = repo.statistics(day).first()
+            assertEquals(2700L, all.totals.focusSeconds)
+            assertEquals(2, all.taskDistribution.size)
+            assertEquals(1500L, all.taskDistribution.single { it.title == task.title }.focusSeconds)
+            db.taskDao().delete(task.copy(id = child))
+            assertEquals(1500L, repo.statistics(day, null, task.title).first().totals.focusSeconds)
+        } finally { db.close() }
+    }
+
     @Test fun lightweightTotalsMatchFullStatisticsAndTaskFilter() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), FocusTraceDatabase::class.java).build()
         try {

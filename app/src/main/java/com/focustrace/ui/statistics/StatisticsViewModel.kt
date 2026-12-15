@@ -17,11 +17,11 @@ class StatisticsViewModel(repository: StatisticsRepository,
     taskRepository: com.focustrace.data.repository.TaskRepository,
     private val settingsRepository: com.focustrace.data.repository.SettingsRepository,
     private val savedState: SavedStateHandle = SavedStateHandle()) : ViewModel() {
-    val selectedTaskId = savedState.getStateFlow<Long?>("statisticsTaskId", null)
+    val selectedTitle = savedState.getStateFlow<String?>("statisticsTaskTitle", null)
     val tasks = taskRepository.allTasks
         .onEach { currentTasks ->
-            val selected = selectedTaskId.value
-            if (selected != null && currentTasks.none { it.id == selected }) selectTask(null)
+            val selected = selectedTitle.value
+            if (selected != null && currentTasks.none { it.title.trim() == selected }) selectTask(null)
         }
         .asLoadState()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LoadState.Loading)
@@ -69,30 +69,30 @@ class StatisticsViewModel(repository: StatisticsRepository,
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LoadState.Loading)
     val selection = combine(period, anchor, calendar) { p, a, c -> selection(p, a, c.first, c.second) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), selection(period.value, anchor.value, LocalDate.now(), ZoneId.systemDefault()))
-    val uiState = combine(selection, selectedTaskId, reload) { selected, taskId, _ -> selected to taskId }
-        .flatMapLatest { (selected, taskId) ->
-        repository.dashboard(selected.range, selected.period, taskId).asLoadState()
+    val uiState = combine(selection, selectedTitle, reload) { selected, title, _ -> selected to title }
+        .flatMapLatest { (selected, title) ->
+        repository.dashboard(selected.range, selected.period, title = title).asLoadState()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LoadState.Loading)
-    val habits = combine(calendar, selectedTaskId, reload) { current, taskId, _ -> current to taskId }
-        .flatMapLatest { (current, taskId) ->
-        repository.habits(current.first, current.second, taskId).asLoadState().onStart { emit(LoadState.Loading) }
+    val habits = combine(calendar, selectedTitle, reload) { current, title, _ -> current to title }
+        .flatMapLatest { (current, title) ->
+        repository.habits(current.first, current.second, title = title).asLoadState().onStart { emit(LoadState.Loading) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LoadState.Loading)
-    val heatmap = combine(selection, selectedTaskId, reload) { selected, taskId, attempt ->
+    val heatmap = combine(selection, selectedTitle, reload) { selected, title, attempt ->
         val today = LocalDate.now(selected.range.zone)
         val monthAnchor = if (selected.period == StatisticsPeriod.YEAR) {
             if (selected.range.start.year == today.year) today.withDayOfMonth(1)
             else selected.range.endExclusive.minusMonths(1).withDayOfMonth(1)
         } else selected.range.start
-        Triple(statisticsRange(monthAnchor, StatisticsPeriod.MONTH, selected.range.zone), taskId, attempt)
-    }.distinctUntilChanged().flatMapLatest { (range, taskId, _) ->
-        repository.statistics(range, taskId).asLoadState()
+        Triple(statisticsRange(monthAnchor, StatisticsPeriod.MONTH, selected.range.zone), title, attempt)
+    }.distinctUntilChanged().flatMapLatest { (range, title, _) ->
+        repository.statistics(range, taskId = null, title = title).asLoadState()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LoadState.Loading)
     fun viewDay(date: LocalDate) {
         savedState["statisticsAnchor"] = date.toEpochDay()
         savedState["statisticsPeriod"] = StatisticsPeriod.DAY.name
     }
     fun choose(period: StatisticsPeriod) { savedState["statisticsAnchor"] = null; savedState["statisticsPeriod"] = period.name }
-    fun selectTask(taskId: Long?) { savedState["statisticsTaskId"] = taskId }
+    fun selectTask(title: String?) { savedState["statisticsTaskTitle"] = title }
     fun selectDate(date: LocalDate) {
         if (date <= LocalDate.now()) savedState["statisticsAnchor"] = date.toEpochDay()
     }

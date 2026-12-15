@@ -4,6 +4,10 @@ import com.focustrace.data.local.entity.FocusSessionEntity
 import com.focustrace.statistics.MIN_VALID_FOCUS_SECONDS
 import kotlinx.coroutines.flow.Flow
 
+// Keep the original title snapshot intact for reports. Deleted tasks use their snapshot.
+private const val STAT_TITLE = "TRIM(COALESCE((SELECT title FROM tasks WHERE id = focus_sessions.taskId), taskTitleSnapshot))"
+private const val TITLE_FILTER = " AND (:title IS NULL OR $STAT_TITLE = :title)"
+
 private const val VALID_IN_RANGE = " FROM focus_sessions WHERE startTime < :end AND (endTime > :start OR startTime >= :start)" +
     " AND endTime IS NOT NULL AND status IN (3, 4) AND focusSeconds > $MIN_VALID_FOCUS_SECONDS"
 
@@ -52,23 +56,23 @@ interface FocusSessionDao {
     @Query("SELECT COALESCE(SUM(focusSeconds), 0) FROM focus_sessions WHERE taskId = :taskId AND endTime IS NOT NULL AND status IN (3, 4) AND focusSeconds > 300")
     fun observeTaskFocusSeconds(taskId: Long): Flow<Long>
     @Transaction
-    @Query("SELECT * FROM focus_sessions WHERE taskId = :taskId AND endTime IS NOT NULL AND status IN (3, 4) AND focusSeconds > 300 ORDER BY startTime DESC, id DESC")
+    @Query("SELECT *, taskTitleSnapshot AS statisticsTitle FROM focus_sessions WHERE taskId = :taskId AND endTime IS NOT NULL AND status IN (3, 4) AND focusSeconds > 300 ORDER BY startTime DESC, id DESC")
     fun observeTaskStatistics(taskId: Long): Flow<List<com.focustrace.data.local.entity.StatisticsRecord>>
     @Transaction
     @Query("SELECT * FROM focus_sessions WHERE id = :id")
     fun observeReport(id: Long): Flow<com.focustrace.data.local.entity.SessionWithDistractions?>
     @Transaction
-    @Query("SELECT *" + VALID_IN_RANGE + " ORDER BY startTime, id")
-    fun observeStatistics(start: Long, end: Long): Flow<List<com.focustrace.data.local.entity.StatisticsRecord>>
-    @Query("SELECT COALESCE(SUM($RANGE_SECONDS), 0)" + VALID_IN_RANGE + " AND (:taskId IS NULL OR taskId = :taskId)")
-    fun observeFocusSeconds(start: Long, end: Long, taskId: Long?): Flow<Long>
+    @Query("SELECT *, $STAT_TITLE AS statisticsTitle" + VALID_IN_RANGE + TITLE_FILTER + " ORDER BY startTime, id")
+    fun observeStatistics(start: Long, end: Long, title: String? = null): Flow<List<com.focustrace.data.local.entity.StatisticsRecord>>
+    @Query("SELECT COALESCE(SUM($RANGE_SECONDS), 0)" + VALID_IN_RANGE + " AND (:taskId IS NULL OR taskId = :taskId)" + TITLE_FILTER)
+    fun observeFocusSeconds(start: Long, end: Long, taskId: Long?, title: String? = null): Flow<Long>
     @Query("SELECT taskId, SUM($RANGE_SECONDS) AS seconds, COUNT(*) AS sessions" + VALID_IN_RANGE + " AND ($RANGE_SECONDS) > 0 GROUP BY taskId")
     fun observeTaskTotals(start: Long, end: Long): Flow<List<TaskFocusTotal>>
     @Query("SELECT COALESCE(SUM($DAY_SECONDS), 0) AS dailySeconds," +
         " COALESCE(SUM($RANGE_SECONDS), 0) AS weeklySeconds" + VALID_IN_RANGE)
     fun observeGoalTotals(start: Long, end: Long, dayStart: Long, dayEnd: Long): Flow<GoalFocusTotals>
-    @Query("SELECT * FROM focus_sessions WHERE endTime IS NOT NULL AND status IN (3, 4) AND focusSeconds > 300 ORDER BY startTime")
-    fun observeValidSessions(): Flow<List<FocusSessionEntity>>
+    @Query("SELECT * FROM focus_sessions WHERE endTime IS NOT NULL AND status IN (3, 4) AND focusSeconds > 300" + TITLE_FILTER + " ORDER BY startTime")
+    fun observeValidSessions(title: String? = null): Flow<List<FocusSessionEntity>>
     @Insert suspend fun insert(value: FocusSessionEntity): Long
     @Update suspend fun update(value: FocusSessionEntity)
     @Delete suspend fun delete(value: FocusSessionEntity)

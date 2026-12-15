@@ -75,12 +75,12 @@ private fun StatisticsRecord.clipped(from: Long, until: Long): StatisticsRecord?
     val seconds = session.focusSecondsBetween(from, until)
     if (seconds <= 0) return null
     if (session.startTime >= from && end <= until) return this
-    return StatisticsRecord(session.copy(startTime = maxOf(session.startTime, from),
+    return copy(session = session.copy(startTime = maxOf(session.startTime, from),
         endTime = minOf(end, until), focusSeconds = seconds,
         // Count a completed pomodoro only in the period containing its last instant.
         plannedSeconds = if (end <= until && session.plannedSeconds > 0 &&
             session.focusSeconds >= session.plannedSeconds) seconds else 0),
-        events.filter { it.backgroundTime >= from && it.backgroundTime < until })
+        events = events.filter { it.backgroundTime >= from && it.backgroundTime < until })
 }
 
 private inline fun FocusSessionEntity.forEachDay(zone: ZoneId, from: Long, until: Long,
@@ -234,10 +234,11 @@ fun summarizeStatistics(records: List<StatisticsRecord>, range: StatisticsRange,
         )
     }
     val taskDistribution = valid.groupBy {
-        it.session.taskId?.let { id -> "task:$id" } ?: "title:${it.session.taskTitleSnapshot ?: "自由专注"}"
-    }.map { (_, rows) ->
-        val latest = rows.maxBy { it.session.startTime }.session
-        TaskFocusDistribution(latest.taskId, latest.taskTitleSnapshot ?: "自由专注",
+        (it.statisticsTitle ?: it.session.taskTitleSnapshot)?.trim()
+    }.map { (title, rows) ->
+        val firstId = rows.first().session.taskId
+        val singleId = firstId?.takeIf { id -> rows.all { it.session.taskId == id } }
+        TaskFocusDistribution(singleId, title ?: "自由专注",
             rows.sumOf { it.session.focusSeconds }, rows.size)
     }
         .sortedWith(compareByDescending<TaskFocusDistribution> { it.focusSeconds }.thenBy { it.title })
