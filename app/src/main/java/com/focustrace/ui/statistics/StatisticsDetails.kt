@@ -1,6 +1,8 @@
 package com.focustrace.ui.statistics
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -62,9 +64,15 @@ internal fun StudyRecordsDialog(state: LoadState<StatisticsSummary>, onDismiss: 
 }
 
 @Composable
-internal fun FocusDetailsDialog(totals: StatisticsTotals, onDismiss: () -> Unit) {
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("分心详情") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+internal fun FocusDetailsDialog(summary: StatisticsSummary, onDismiss: () -> Unit) {
+    val totals = summary.totals
+    val elapsedDays = summary.days.count { it.date <= LocalDate.now(summary.range.zone) }.coerceAtLeast(1)
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("本期指标") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            DetailMetric("日均专注", compactDuration(totals.focusSeconds / elapsedDays))
+            DetailMetric("完成番茄", "${totals.pomodoros} 个")
+            HorizontalDivider()
+            Text("分心详情", style = MaterialTheme.typography.titleMedium)
             DetailMetric("分心次数", "${totals.distractions} 次")
             DetailMetric("分心时间", formatDistractionDuration(totals.distractionSeconds))
             DetailMetric("专注率", totals.focusPercent?.let { "$it%" } ?: "—")

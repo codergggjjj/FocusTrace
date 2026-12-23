@@ -1,6 +1,5 @@
 package com.focustrace.ui.statistics
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -23,12 +22,12 @@ internal fun LearningGoalsCard(summary: LearningGoalsSummary, onEdit: () -> Unit
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("学习目标", style = MaterialTheme.typography.titleMedium)
-                    Text("今日 / 本周 · 全部待办", style = MaterialTheme.typography.bodySmall,
+                    Text(if (summary.daily.enabled || summary.weekly.enabled) "今日 / 本周 · 全部待办" else "未设置日目标和周目标", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 TextButton(onClick = onEdit, modifier = Modifier.testTag("learning-goals-edit")) { Text("设置") }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            if (summary.daily.enabled || summary.weekly.enabled) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 GoalProgress("今日", "daily", summary.daily, Modifier.weight(1f))
                 GoalProgress("本周", "weekly", summary.weekly, Modifier.weight(1f), weekly = true)
             }
@@ -41,8 +40,7 @@ private fun GoalProgress(label: String, tag: String, progress: LearningGoalProgr
     val warm = LocalWarmJournal.current
     val colors = MaterialTheme.colorScheme
     val accent = if (warm && weekly) colors.secondary else colors.primary
-    val tile = if (warm) modifier.background(colors.surfaceContainerLow, MaterialTheme.shapes.small).padding(9.dp) else modifier
-    Column(tile, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(if (progress.enabled) learningGoalDuration(progress.focusSeconds) else "未开启",
             modifier = Modifier.testTag("goal-$tag-progress"), style = MaterialTheme.typography.titleLarge)

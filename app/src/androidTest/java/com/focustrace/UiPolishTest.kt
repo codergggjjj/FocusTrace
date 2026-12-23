@@ -25,6 +25,28 @@ class UiPolishTest {
         }
     }
 
+    @Test fun weekAndYearShowTrendWhileDayAndMonthShowOnlyClockDistribution() {
+        compose.onAllNodesWithText("统计").onFirst().performClick()
+        val list = compose.onNodeWithTag("statistics-list")
+        fun choose(label: String) {
+            list.performScrollToIndex(0)
+            compose.onNodeWithText(label).performClick()
+        }
+        fun assertAbsent(matcher: SemanticsMatcher, label: String) {
+            // Search the entire lazy grid rather than just the composed viewport.
+            val missing = runCatching { list.performScrollToNode(matcher) }.exceptionOrNull()
+            assertTrue("$label 不应显示：$missing", missing is AssertionError)
+        }
+        for ((period, hasTrend) in listOf("日" to false, "周" to true, "月" to false, "年" to true)) {
+            choose(period)
+            list.performScrollToNode(hasText("专注时间分布"))
+            if (hasTrend) list.performScrollToNode(hasText("专注趋势"))
+            else assertAbsent(hasText("专注趋势"), "$period 专注趋势")
+        }
+        assertAbsent(hasText("专注习惯"), "专注习惯")
+        assertAbsent(hasTestTag("learning-goals-section"), "学习目标")
+    }
+
     @Test fun mainPagesKeepActionsInLightAndDarkThemes() {
         val app = ApplicationProvider.getApplicationContext<FocusTraceApplication>()
         val db = app.container.database
@@ -61,13 +83,16 @@ class UiPolishTest {
                 compose.onNodeWithText("周").assertIsSelected()
                 compose.onNodeWithText("日").performClick()
                 compose.onNodeWithTag("statistics-list").performScrollToIndex(0)
+                compose.onNodeWithTag("statistics-filter-menu").performClick()
                 compose.onNodeWithTag("statistics-filter-${taskIds.first()}").performClick()
                 compose.waitUntil(5_000) { compose.onAllNodesWithText("2 小时 15 分").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("statistics-filter-menu").performClick()
                 compose.onNodeWithTag("statistics-filter-${taskIds.last()}").performClick()
                 compose.waitUntil(5_000) { compose.onAllNodesWithText("0 分钟").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("statistics-filter-menu").performClick()
                 compose.onNodeWithTag("statistics-filter-all").performClick()
                 capture("statistics-${mode.name}")
-                compose.onNodeWithText("选择日期").performClick()
+                compose.onNodeWithTag("statistics-range").performClick()
                 compose.onNodeWithText("查看").assertIsEnabled()
                 capture("datepicker-${mode.name}")
                 compose.onNodeWithText("取消").performClick()

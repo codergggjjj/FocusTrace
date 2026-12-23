@@ -2,7 +2,7 @@ package com.focustrace.ui.statistics
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
@@ -20,7 +20,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -37,9 +40,6 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, wide: Boolean, onReport: (L
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
     val heatmap by viewModel.heatmap.collectAsStateWithLifecycle()
-    val habits by viewModel.habits.collectAsStateWithLifecycle()
-    val learningGoals by viewModel.learningGoals.collectAsStateWithLifecycle()
-    var editingGoals by rememberSaveable { mutableStateOf(false) }
     var showDate by rememberSaveable { mutableStateOf(false) }
     var showRecords by rememberSaveable { mutableStateOf(false) }
     var showDetails by rememberSaveable { mutableStateOf(false) }
@@ -51,11 +51,6 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, wide: Boolean, onReport: (L
     val selectedTitle by viewModel.selectedTitle.collectAsStateWithLifecycle()
     val busy by viewModel.saving.collectAsStateWithLifecycle()
     val editError by viewModel.editError.collectAsStateWithLifecycle()
-    if (editingGoals) (learningGoals as? LoadState.Ready)?.value?.let { goals ->
-        LearningGoalsEditor(goals.daily.targetMinutes, goals.weekly.targetMinutes, busy, editError,
-            onDismiss = { editingGoals = false },
-            onSave = { daily, weekly -> viewModel.saveLearningGoals(daily, weekly) { editingGoals = false } })
-    }
     val taskList = (tasks as? LoadState.Ready)?.value.orEmpty()
     val listState = rememberLazyGridState()
     if (showDate) PeriodDateDialog(selection, onDismiss = { showDate = false }) {
@@ -85,7 +80,7 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, wide: Boolean, onReport: (L
         onSave = { date, start, end, task, note ->
             viewModel.saveManual(editingId, date, start, end, task, note) { editorOpen = false }
         }, onDelete = { editingId?.let { viewModel.deleteManual(it) { editorOpen = false; editingId = null } } })
-    if (showDetails && summary != null) FocusDetailsDialog(summary.totals) { showDetails = false }
+    if (showDetails && summary != null) FocusDetailsDialog(summary) { showDetails = false }
     if (showRules) AlertDialog(onDismissRequest = { showRules = false }, title = { Text("统计说明") },
         text = { Text("只有严格超过 5 分钟的已结束专注才会生成记录并计入统计。") },
         confirmButton = { TextButton(onClick = { showRules = false }) { Text("知道了") } })
@@ -97,67 +92,59 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, wide: Boolean, onReport: (L
         verticalArrangement = Arrangement.spacedBy(20.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
         item(key = "header", contentType = "header", span = { GridItemSpan(maxLineSpan) }) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("统计", style = MaterialTheme.typography.headlineLarge)
-                    Text("看见投入，也看见变化", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("统计", style = MaterialTheme.typography.headlineMedium)
+                Box(Modifier.weight(1f).padding(start = 8.dp), contentAlignment = Alignment.CenterEnd) {
+                    if (taskList.isNotEmpty() || selectedTitle != null) {
+                        StatisticsTaskFilter(taskList, selectedTitle, viewModel::selectTask)
+                    }
                 }
                 IconButton(onClick = { showRules = true }) { Icon(Icons.Outlined.Info, contentDescription = "统计说明") }
             }
         }
         item(key = "period", contentType = "period", span = { GridItemSpan(maxLineSpan) }) {
-            TraceSurface {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("统计范围", style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    val periodColors = if (warm) SegmentedButtonDefaults.colors(
-                        activeContainerColor = colors.primaryContainer, activeContentColor = colors.onPrimaryContainer,
-                        inactiveContainerColor = colors.surfaceVariant, inactiveContentColor = colors.onSurfaceVariant,
-                        activeBorderColor = colors.outlineVariant, inactiveBorderColor = colors.outlineVariant
-                    ) else SegmentedButtonDefaults.colors(
-                        activeContainerColor = colors.primaryContainer, activeContentColor = colors.onPrimaryContainer
-                    )
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        StatisticsPeriod.entries.forEachIndexed { index, period ->
-                            SegmentedButton(selected = selection.period == period,
-                                colors = periodColors,
-                                shape = SegmentedButtonDefaults.itemShape(index, StatisticsPeriod.entries.size), icon = {},
-                                onClick = { viewModel.choose(period) }) { Text(period.label) }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val periodColors = if (warm) SegmentedButtonDefaults.colors(
+                    activeContainerColor = colors.primaryContainer, activeContentColor = colors.onPrimaryContainer,
+                    inactiveContainerColor = colors.surfaceVariant, inactiveContentColor = colors.onSurfaceVariant,
+                    activeBorderColor = colors.outlineVariant, inactiveBorderColor = colors.outlineVariant
+                ) else SegmentedButtonDefaults.colors(
+                    activeContainerColor = colors.primaryContainer, activeContentColor = colors.onPrimaryContainer
+                )
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    StatisticsPeriod.entries.forEachIndexed { index, period ->
+                        SegmentedButton(selected = selection.period == period,
+                            colors = periodColors,
+                            shape = SegmentedButtonDefaults.itemShape(index, StatisticsPeriod.entries.size), icon = {},
+                            onClick = { viewModel.choose(period) }) { Text(period.label) }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { viewModel.shift(-1) }) {
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "上一${selection.period.unit}")
+                    }
+                    val start = selection.range.start
+                    val dateLabel = when (selection.period) {
+                        StatisticsPeriod.DAY -> start.toString()
+                        StatisticsPeriod.MONTH -> "${start.year} 年 ${start.monthValue} 月"
+                        StatisticsPeriod.YEAR -> "${start.year} 年"
+                        StatisticsPeriod.WEEK -> {
+                            val end = selection.range.endExclusive.minusDays(1)
+                            "${start.monthValue}/${start.dayOfMonth} - ${end.monthValue}/${end.dayOfMonth}"
                         }
                     }
-                    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .48f)) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { viewModel.shift(-1) }) {
-                                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "上一${selection.period.unit}")
-                            }
-                            FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.Center) {
-                                Text(when (selection.period) {
-                                    StatisticsPeriod.DAY -> selection.range.start.toString()
-                                    StatisticsPeriod.MONTH -> "${selection.range.start.year} 年 ${selection.range.start.monthValue} 月"
-                                    StatisticsPeriod.YEAR -> "${selection.range.start.year} 年"
-                                    StatisticsPeriod.WEEK -> {
-                                        val end = selection.range.endExclusive.minusDays(1)
-                                        "${selection.range.start.monthValue}/${selection.range.start.dayOfMonth} - ${end.monthValue}/${end.dayOfMonth}"
-                                    }
-                                }, style = MaterialTheme.typography.titleSmall,
-                                    modifier = Modifier.align(Alignment.CenterVertically).testTag("statistics-range"))
-                                TextButton(onClick = { showDate = true }, modifier = Modifier.align(Alignment.CenterVertically),
-                                    contentPadding = PaddingValues(horizontal = 8.dp),
-                                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) {
-                                    Text(when (selection.period) {
-                                        StatisticsPeriod.MONTH -> "选择月份"
-                                        StatisticsPeriod.YEAR -> "选择年份"
-                                        else -> "选择日期"
-                                    })
-                                }
-                            }
-                            IconButton(onClick = { viewModel.shift(1) }, enabled = selection.canNext) {
-                                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "下一${selection.period.unit}")
-                            }
-                        }
+                    TextButton(onClick = { showDate = true },
+                        modifier = Modifier.weight(1f).testTag("statistics-range"),
+                        colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurface)) {
+                        Text(dateLabel, style = MaterialTheme.typography.titleSmall)
+                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Outlined.DateRange, "选择${when (selection.period) {
+                            StatisticsPeriod.MONTH -> "月份"
+                            StatisticsPeriod.YEAR -> "年份"
+                            else -> "日期"
+                        }}", modifier = Modifier.size(18.dp))
                     }
-                    if (taskList.isNotEmpty()) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))
-                        StatisticsTaskFilter(taskList, selectedTitle, viewModel::selectTask)
+                    IconButton(onClick = { viewModel.shift(1) }, enabled = selection.canNext) {
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "下一${selection.period.unit}")
                     }
                 }
             }
@@ -172,19 +159,11 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, wide: Boolean, onReport: (L
             is LoadState.Ready -> {
                 item(key = "overview", contentType = "overview", span = { GridItemSpan(maxLineSpan) }) {
                     StudyOverview(value.value.current, value.value.previousFocusSeconds,
-                        onRecords = { showRecords = true }, onDetails = { showDetails = true })
+                        onRecords = { showRecords = true }, onDetails = { showDetails = true }, period = selection.period)
                 }
-                if (wide) trendItem(value.value.current, selection.period, wide)
-                item(key = "goals", contentType = "goals") {
-                    when (val goals = learningGoals) {
-                        is LoadState.Ready -> LearningGoalsCard(goals.value) {
-                            viewModel.clearEditError(); editingGoals = true
-                        }
-                        is LoadState.Error -> TextButton(onClick = viewModel::retry) { Text("学习目标加载失败，点击重试") }
-                        LoadState.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                    }
+                if (selection.period == StatisticsPeriod.WEEK || selection.period == StatisticsPeriod.YEAR) {
+                    trendItem(value.value.current, selection.period, wide)
                 }
-                if (!wide) trendItem(value.value.current, selection.period, wide)
                 item(key = "distribution", contentType = "distribution") { TaskDistribution(value.value.current) }
                 item(key = "rhythm", contentType = "rhythm", span = { GridItemSpan(maxLineSpan) }) {
                     FocusRhythm(value.value.current)
@@ -197,13 +176,6 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, wide: Boolean, onReport: (L
                             wide = wide,
                             onSelectDay = viewModel::viewDay)
                         is LoadState.Error -> TextButton(onClick = viewModel::retry) { Text("热力图加载失败，点击重试") }
-                        LoadState.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                    }
-                }
-                item(key = "habits", contentType = "habits") {
-                    when (val habitState = habits) {
-                        is LoadState.Ready -> HabitOverview(habitState.value)
-                        is LoadState.Error -> TextButton(onClick = viewModel::retry) { Text("习惯统计加载失败，点击重试") }
                         LoadState.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
                 }
@@ -232,21 +204,29 @@ private fun LazyGridScope.trendItem(summary: StatisticsSummary, period: Statisti
 private fun StatisticsTaskFilter(tasks: List<com.focustrace.data.local.entity.TaskEntity>, selectedTitle: String?,
     onSelect: (String?) -> Unit) {
     val filters = remember(tasks) { tasks.distinctBy { it.title.trim() } }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("筛选待办", style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    TextButton(onClick = { open = true }, modifier = Modifier.widthIn(max = 176.dp).testTag("statistics-filter-menu")) {
+        Text(selectedTitle ?: "全部待办", Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(Icons.Outlined.ArrowDropDown, "筛选待办", modifier = Modifier.size(20.dp))
+    }
+    if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text("筛选待办") }, text = {
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 340.dp)) {
             item(key = "all") {
-                TraceFilterChip(selected = selectedTitle == null, onClick = { onSelect(null) },
-                    modifier = Modifier.testTag("statistics-filter-all")) { Text("全部") }
+                FilterChoice("全部待办", selectedTitle == null, "statistics-filter-all") { onSelect(null); open = false }
             }
-            items(filters, key = { "title:${it.title.trim()}" }, contentType = { "task-filter" }) { task ->
-                TraceFilterChip(selected = selectedTitle == task.title.trim(), onClick = { onSelect(task.title.trim()) },
-                    modifier = Modifier.widthIn(max = 180.dp).testTag("statistics-filter-${task.id}")) {
-                    Text(task.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+            items(filters, key = { it.id }) { task ->
+                val title = task.title.trim()
+                FilterChoice(title, selectedTitle == title, "statistics-filter-${task.id}") { onSelect(title); open = false }
             }
         }
+    }, confirmButton = { TextButton(onClick = { open = false }) { Text("关闭") } })
+}
+
+@Composable
+private fun FilterChoice(label: String, isSelected: Boolean, tag: String, onSelect: () -> Unit) {
+    TextButton(onClick = onSelect, modifier = Modifier.fillMaxWidth().testTag(tag).semantics { selected = isSelected }) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        RadioButton(selected = isSelected, onClick = null)
     }
 }
 

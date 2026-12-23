@@ -85,24 +85,28 @@ class LearningGoalsUiTest {
             compose.onNodeWithTag("goal-weekly-minute").assertTextContains("15")
             compose.onNodeWithText("保存目标").performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithTag("learning-goals-editor").fetchSemanticsNodes().isEmpty() }
-            compose.onNodeWithText("统计").performClick()
-            compose.onNodeWithTag("statistics-list").performScrollToNode(hasTestTag("learning-goals-section"))
-            compose.onNodeWithTag("goal-daily-target").assertTextEquals("目标 2 小时 30 分")
-            compose.onNodeWithTag("goal-weekly-target").assertTextEquals("目标 20 小时 15 分")
-            fun progressText() = compose.onNodeWithTag("goal-daily-progress").fetchSemanticsNode()
+            fun openHomeGoals() {
+                compose.onNodeWithText("待办").performClick()
+                compose.onNodeWithTag("todo-list").performScrollToNode(hasTestTag("home-learning-goals"))
+            }
+            openHomeGoals()
+            compose.onNodeWithTag("home-daily-target").assertTextEquals("/ 2 小时 30 分")
+            compose.onNodeWithTag("home-weekly-target").assertTextEquals("/ 20 小时 15 分")
+            fun progressText() = compose.onNodeWithTag("home-daily-progress").fetchSemanticsNode()
                 .config[SemanticsProperties.Text].joinToString { it.text }
             val before = progressText()
+            compose.onNodeWithText("统计").performClick()
             compose.onNodeWithTag("statistics-list").performScrollToIndex(0)
             compose.onNodeWithText("月").performClick()
             compose.onNodeWithContentDescription("上一月").performClick()
-            compose.onNodeWithTag("statistics-list").performScrollToNode(hasTestTag("learning-goals-section"))
-            compose.onNodeWithTag("goal-daily-progress").assertTextEquals(before)
+            openHomeGoals()
+            compose.onNodeWithTag("home-daily-progress").assertTextEquals(before)
             val goalsSettings = runBlocking { container.settingsRepository.settings.first() }
             try {
                 for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
                     runBlocking { container.settingsRepository.update(goalsSettings.copy(darkMode = mode)) }
                     compose.waitForIdle()
-                    compose.onNodeWithTag("learning-goals-section").assertIsDisplayed()
+                    compose.onNodeWithTag("home-learning-goals").assertIsDisplayed()
                     val image = compose.onRoot().captureToImage().asAndroidBitmap()
                     java.io.File(app.getExternalFilesDir(null), "learning-goals-${mode.name.lowercase()}.png").outputStream().use {
                         image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
@@ -112,13 +116,15 @@ class LearningGoalsUiTest {
             runBlocking { container.focusRepository.deleteRecord(recordId) }
             compose.waitUntil(5000) { progressText() != before }
             compose.activityRule.scenario.recreate()
-            compose.onNodeWithTag("goal-daily-target").assertTextEquals("目标 2 小时 30 分")
-            compose.onNodeWithTag("learning-goals-edit").performClick()
+            compose.onNodeWithTag("todo-list").performScrollToNode(hasTestTag("home-learning-goals"))
+            compose.onNodeWithTag("home-daily-target").assertTextEquals("/ 2 小时 30 分")
+            compose.onNodeWithText("编辑目标").performClick()
             compose.onNodeWithTag("goal-daily-enabled").performClick()
             compose.onNodeWithText("保存目标").performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithTag("learning-goals-editor").fetchSemanticsNodes().isEmpty() }
-            compose.onNodeWithTag("goal-daily-progress").assertTextEquals("未开启")
-            compose.onNodeWithTag("goal-weekly-target").assertTextEquals("目标 20 小时 15 分")
+            compose.onNodeWithTag("home-daily-target").assertDoesNotExist()
+            compose.onNodeWithText("未设目标").assertExists()
+            compose.onNodeWithTag("home-weekly-target").assertTextEquals("/ 20 小时 15 分")
         } finally {
             runBlocking {
                 container.settingsRepository.update(original)
