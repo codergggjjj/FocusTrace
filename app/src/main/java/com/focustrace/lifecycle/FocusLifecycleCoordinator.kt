@@ -9,57 +9,109 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 
+internal class FocusLifecyclePendingException : IllegalStateException("分心记录尚未保存，正在恢复，请稍后重试。")
+
+internal data class LifecycleTransition(val foreground: Boolean, val exempt: Boolean, val at: TimerInstant,
+    var thresholdSeconds: Int? = null)
+
 /** Application-owned ordered queue; survives page changes and ViewModel cancellation. */
-class FocusLifecycleCoordinator(
-    private val engine: PomodoroEngine,
-    private val settings: SettingsRepository,
-    private val clock: TimerClock
+class FocusLifecycleCoordinator internal constructor(
+    private val clock: TimerClock,
+    scope: CoroutineScope,
+    private val applyTransition: suspend (LifecycleTransition) -> Unit,
+    private val applyPhoneStudy: suspend (String, Boolean) -> Unit,
+    private val waitBeforeRetry: suspend (Long) -> Unit = { delay(it) }
 ) {
+    constructor(engine: PomodoroEngine, settings: SettingsRepository, clock: TimerClock) : this(
+        clock, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+        { event ->
+            if (event.exempt) engine.onScreenExempt(event.at)
+            else if (event.foreground) engine.onForeground(event.at)
+            else {
+                val seconds = event.thresholdSeconds ?: settings.settings.first().distractionThreshold
+                    .also { event.thresholdSeconds = it }
+                engine.onBackground(seconds, event.at, settings.phoneStudySession.first())
+            }
+        },
+        { key, enabled -> settings.setPhoneStudy(key, enabled) }
+    )
+
     private sealed interface Event {
-        data class Transition(val foreground: Boolean, val exempt: Boolean, val at: TimerInstant) : Event
+        data class Transition(val value: LifecycleTransition) : Event
         data class PhoneStudy(val sessionKey: String, val enabled: Boolean, val done: CompletableDeferred<Unit>) : Event
         data class Barrier(val done: CompletableDeferred<Unit>) : Event
+        data object Retry : Event
     }
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val events = Channel<Event>(Channel.UNLIMITED)
     private val _error = MutableStateFlow<String?>(null)
     val error = _error.asStateFlow()
 
     init {
         scope.launch {
-            for (event in events) {
-                if (event is Event.Barrier) { event.done.complete(Unit); continue }
-                if (event is Event.PhoneStudy) {
+            val pending = ArrayDeque<LifecycleTransition>()
+            var retryScheduled = false
+            var retryDelay = 1_000L
+
+            // Keep every transition with its original timestamp. On failure the head
+            // stays pending, but later requests receive a clear error instead of hanging.
+            suspend fun drain() {
+                while (pending.isNotEmpty()) {
                     try {
-                        settings.setPhoneStudy(event.sessionKey, event.enabled)
-                        event.done.complete(Unit)
-                    } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { event.done.completeExceptionally(e) }
-                    continue
-                }
-                event as Event.Transition
-                var threshold: Int? = null
-                while (isActive) {
-                    try {
-                        if (event.exempt) engine.onScreenExempt(event.at)
-                        else if (event.foreground) engine.onForeground(event.at)
-                        else {
-                            val seconds = threshold ?: settings.settings.first().distractionThreshold.also { threshold = it }
-                            engine.onBackground(seconds, event.at, settings.phoneStudySession.first())
+                        applyTransition(pending.first())
+                        pending.removeFirst()
+                        retryDelay = 1_000L
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        _error.value = FocusLifecyclePendingException().message
+                        if (!retryScheduled) {
+                            retryScheduled = true
+                            val delayMillis = retryDelay
+                            retryDelay = (retryDelay * 2).coerceAtMost(30_000L)
+                            launch {
+                                waitBeforeRetry(delayMillis)
+                                events.send(Event.Retry)
+                            }
                         }
-                        _error.value = null
-                        break
-                    } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) {
-                        _error.value = "分心记录暂时无法保存，正在重试。"
-                        delay(1000)
+                        return
+                    }
+                }
+                _error.value = null
+            }
+
+            for (event in events) {
+                when (event) {
+                    is Event.Transition -> {
+                        pending.addLast(event.value)
+                        if (!retryScheduled) drain()
+                    }
+                    Event.Retry -> {
+                        retryScheduled = false
+                        drain()
+                    }
+                    is Event.Barrier -> {
+                        if (pending.isEmpty()) event.done.complete(Unit)
+                        else event.done.completeExceptionally(FocusLifecyclePendingException())
+                    }
+                    is Event.PhoneStudy -> {
+                        if (pending.isNotEmpty()) {
+                            event.done.completeExceptionally(FocusLifecyclePendingException())
+                        } else try {
+                            applyPhoneStudy(event.sessionKey, event.enabled)
+                            event.done.complete(Unit)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            event.done.completeExceptionally(e)
+                        }
                     }
                 }
             }
         }
     }
+
     fun transition(foreground: Boolean, exempt: Boolean) {
-        events.trySend(Event.Transition(foreground, exempt, clock.snapshot()))
+        events.trySend(Event.Transition(LifecycleTransition(foreground, exempt, clock.snapshot())))
     }
 
     // Process the switch before a background event that arrives immediately after the tap.
@@ -69,7 +121,7 @@ class FocusLifecycleCoordinator(
         done.await()
     }
 
-    /** UI actions must not overtake a queued return-to-foreground event. */
+    /** UI actions cannot overtake a transition that has not been saved. */
     suspend fun awaitEvents() {
         val done = CompletableDeferred<Unit>()
         events.send(Event.Barrier(done))

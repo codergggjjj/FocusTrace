@@ -63,6 +63,19 @@ class BackupFormatTest {
         }
     }
 
+    @Test fun wallClockRollbackPreservesMonotonicTimerAndDistractionDurations() {
+        val session = FocusSessionEntity(id = 1, type = 1, startTime = 800_000,
+            endTime = 500_000, plannedSeconds = 0, focusSeconds = 400, status = 4)
+        val event = DistractionEventEntity(id = 2, sessionId = 1, backgroundTime = 750_000,
+            foregroundTime = 450_000, durationSeconds = 20)
+        val data = BackupData(1, emptyList(), emptyList(), listOf(session), listOf(event), UserSettings(), null)
+        val restored = BackupFormat.decode(BackupFormat.encode(data), null)
+        assertEquals(data.sessions, restored.sessions)
+        assertEquals(data.distractions, restored.distractions)
+        val invalidManual = data.copy(sessions = listOf(session.copy(source = "MANUAL")), distractions = emptyList())
+        assertTrue(runCatching { BackupFormat.decode(BackupFormat.encode(invalidManual), null) }.isFailure)
+    }
+
     @Test fun rejectsBrokenReferencesAndActiveSessionsBeforeRestore() {
         val task = TaskEntity(id = 1, title = "任务", targetMinutes = 25, createdAt = 1, updatedAt = 1)
         val session = FocusSessionEntity(id = 2, taskId = 1, type = 0,

@@ -13,17 +13,25 @@ import com.focustrace.focus.*
 import com.focustrace.ui.components.LoadState
 import java.time.*
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ManualRecordDialog(record: FocusSessionEntity?, tasks: LoadState<List<TaskEntity>>,
     busy: Boolean, error: String?, onDismiss: () -> Unit,
-    onSave: (String, String, String, Long?, String) -> Unit, onDelete: () -> Unit,
-    defaultTaskId: Long? = null, defaultDate: LocalDate? = null) {
+    onSave: (String, String, String, Long?, String, Boolean) -> Unit, onDelete: () -> Unit,
+    defaultTaskId: Long? = null, defaultDate: LocalDate? = null,
+    overlapWarning: Boolean = false, onDismissOverlap: () -> Unit = {}) {
     val zone = remember { ZoneId.systemDefault() }
     val timeFormat = remember { DateTimeFormatter.ofPattern("HH:mm") }
     val openedAt = rememberSaveable { System.currentTimeMillis() }
-    val today = Instant.ofEpochMilli(openedAt).atZone(zone).toLocalDate()
+    val now by produceState(Instant.now()) {
+        while (true) {
+            value = Instant.now()
+            delay(30_000)
+        }
+    }
+    val today = now.atZone(zone).toLocalDate()
     var date by rememberSaveable(record?.id) {
         mutableStateOf((record?.let { Instant.ofEpochMilli(it.startTime).atZone(zone).toLocalDate() }
             ?: defaultDate ?: today).toString())
@@ -37,8 +45,8 @@ internal fun ManualRecordDialog(record: FocusSessionEntity?, tasks: LoadState<Li
     var pickingDate by rememberSaveable { mutableStateOf(false) }
     val endResult = remember(start, minutes) { runCatching { manualEndTime(start, minutes) } }
     val end = endResult.getOrNull().orEmpty()
-    val parsed = remember(date, start, minutes, zone) { runCatching {
-        val input = parseManualFocusInput(date, start, endResult.getOrThrow(), zone)
+    val parsed = remember(date, start, minutes, zone, now) { runCatching {
+        val input = parseManualFocusInput(date, start, endResult.getOrThrow(), zone, now)
         require(input.seconds == minutes.trim().toLong() * 60) { "该时段发生时区切换，请调整开始时间或时长" }
         input
     } }
@@ -81,8 +89,15 @@ internal fun ManualRecordDialog(record: FocusSessionEntity?, tasks: LoadState<Li
             }
         },
         confirmButton = { Button(enabled = !busy && parsed.isSuccess,
-            onClick = { onSave(date, start, end, taskId, note) }) { Text(if (busy) "保存中…" else "保存记录") } },
+            onClick = { onSave(date, start, end, taskId, note, false) }) { Text(if (busy) "保存中…" else "保存记录") } },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("取消") } })
+    if (overlapWarning) AlertDialog(
+        onDismissRequest = onDismissOverlap,
+        title = { Text("专注时间重叠") },
+        text = { Text("这段时间与已有专注记录重叠，继续保存会分别累计时长。确定不是重复补录吗？") },
+        confirmButton = { TextButton(enabled = !busy && parsed.isSuccess,
+            onClick = { onSave(date, start, end, taskId, note, true) }) { Text("仍然保存") } },
+        dismissButton = { TextButton(onClick = onDismissOverlap) { Text("返回修改") } })
     if (pickingDate) {
         val picker = rememberDatePickerState(initialSelectedDateMillis = LocalDate.parse(date)
             .atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())

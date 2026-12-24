@@ -71,7 +71,8 @@ fun FocusHomeScreen(
                     Spacer(Modifier.width(8.dp))
                     Text(backLabel, color = if (immersive) Color.White else MaterialTheme.colorScheme.primary)
                 }
-                listOfNotNull(state.lifecycleError, state.error).distinct().forEach { message ->
+                listOfNotNull(state.lifecycleError, state.error,
+                    state.notificationError.takeIf { state.session?.status in listOf(1, 2, 3) }).distinct().forEach { message ->
                     Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium) {
                         Text(message, Modifier.fillMaxWidth().padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer)
                     }

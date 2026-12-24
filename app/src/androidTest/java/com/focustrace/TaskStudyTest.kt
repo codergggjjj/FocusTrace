@@ -21,12 +21,24 @@ class TaskStudyTest {
         val db = ApplicationProvider.getApplicationContext<FocusTraceApplication>().container.database
         val task = TaskEntity(title = "学习详情验证", targetMinutes = 25, createdAt = 1, updatedAt = 1)
         val taskId = runBlocking { db.taskDao().insert(task) }
-        val start = LocalDate.now().atTime(10, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        // Use a completed, unoccupied historical interval. Editing to 12:00 today may
+        // otherwise be in the future or overlap unrelated data left by other test cases.
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val existing = runBlocking { db.focusSessionDao().getAll().first() }
+        val date = (2L..28L).map(today::minusDays).first { day ->
+            val from = day.atTime(10, 0).atZone(zone).toInstant().toEpochMilli()
+            val until = day.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+            existing.none { it.status in 3..4 && it.focusSeconds > 300 &&
+                it.startTime < until && it.endTime?.let { end -> end > from } == true }
+        }
+        val start = date.atTime(10, 0).atZone(zone).toInstant().toEpochMilli()
+        val timerStart = date.minusDays(1).atTime(10, 0).atZone(zone).toInstant().toEpochMilli()
         val recordId = runBlocking { db.focusSessionDao().insert(FocusSessionEntity(
             taskId = taskId, type = 1, startTime = start, endTime = start + 3600000,
             plannedSeconds = 0, focusSeconds = 3600, status = 4, source = "MANUAL", taskTitleSnapshot = task.title)) }
         val timerId = runBlocking { db.focusSessionDao().insert(FocusSessionEntity(
-            taskId = taskId, type = 0, startTime = start - 86400000, endTime = start - 82800000,
+            taskId = taskId, type = 0, startTime = timerStart, endTime = timerStart + 3600000,
             plannedSeconds = 3600, focusSeconds = 3600, status = 4, taskTitleSnapshot = task.title)) }
         try {
             compose.onNodeWithTag("todo-list").performScrollToNode(hasText(task.title))
@@ -48,7 +60,7 @@ class TaskStudyTest {
             compose.onNodeWithTag("task-study-list").performScrollToNode(hasTestTag("task-study-record-$recordId"))
             compose.onNodeWithTag("task-study-record-$recordId").performClick()
             compose.onNodeWithText("专注时长（分钟）").performTextReplacement("120")
-            compose.onNodeWithText("保存记录").performClick()
+            compose.onNodeWithText("保存记录").assertIsEnabled().performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithText("编辑专注记录").fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithTag("task-study-list").performScrollToIndex(0)
             compose.onNodeWithTag("task-study-total").assertTextContains("3 小时", substring = true)

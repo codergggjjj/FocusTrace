@@ -4,6 +4,8 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 import java.time.format.ResolverStyle
 
+class ManualRecordOverlapException : IllegalStateException("该时段与已有专注记录重叠")
+
 data class ManualFocusInput(val date: LocalDate, val startMillis: Long, val endMillis: Long) {
     val seconds: Long get() = (endMillis - startMillis) / 1000
 }
@@ -18,10 +20,10 @@ fun manualEndTime(startText: String, minutesText: String): String {
 }
 
 fun parseManualFocusInput(dateText: String, startText: String, endText: String,
-    zone: ZoneId = ZoneId.systemDefault()): ManualFocusInput {
+    zone: ZoneId = ZoneId.systemDefault(), now: Instant = Instant.now()): ManualFocusInput {
     val date = try { LocalDate.parse(dateText.trim()) }
         catch (_: Exception) { throw IllegalArgumentException("请输入有效日期，格式为 yyyy-MM-dd") }
-    require(date <= LocalDate.now(zone)) { "日期不能晚于今天" }
+    require(date <= now.atZone(zone).toLocalDate()) { "日期不能晚于今天" }
     val formatter = DateTimeFormatter.ofPattern("HH:mm").withResolverStyle(ResolverStyle.STRICT)
     fun time(text: String): LocalTime = try { LocalTime.parse(text.trim(), formatter) }
         catch (_: Exception) { throw IllegalArgumentException("请输入有效时间，格式为 HH:mm（如 14:00）") }
@@ -35,5 +37,8 @@ fun parseManualFocusInput(dateText: String, startText: String, endText: String,
     }
     val result = ManualFocusInput(date, instant(start), instant(end))
     require(result.seconds > 300) { "专注时长必须大于 5 分钟" }
+    require(result.startMillis <= now.toEpochMilli() && result.endMillis <= now.toEpochMilli()) {
+        "专注开始和结束时间不能晚于现在"
+    }
     return result
 }

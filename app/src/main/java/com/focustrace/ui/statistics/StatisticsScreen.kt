@@ -51,6 +51,7 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, wide: Boolean, onReport: (L
     val selectedTitle by viewModel.selectedTitle.collectAsStateWithLifecycle()
     val busy by viewModel.saving.collectAsStateWithLifecycle()
     val editError by viewModel.editError.collectAsStateWithLifecycle()
+    val overlapWarning by viewModel.manualOverlap.collectAsStateWithLifecycle()
     val taskList = (tasks as? LoadState.Ready)?.value.orEmpty()
     val listState = rememberLazyGridState()
     if (showDate) PeriodDateDialog(selection, onDismiss = { showDate = false }) {
@@ -76,9 +77,10 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, wide: Boolean, onReport: (L
     if (editorOpen && (editingId == null || editedRecord != null)) ManualRecordDialog(
         editedRecord, tasks, busy, editError,
         defaultDate = selection.range.start.takeIf { selection.period == StatisticsPeriod.DAY },
-        onDismiss = { editorOpen = false },
-        onSave = { date, start, end, task, note ->
-            viewModel.saveManual(editingId, date, start, end, task, note) { editorOpen = false }
+        overlapWarning = overlapWarning, onDismissOverlap = viewModel::clearManualOverlap,
+        onDismiss = { editorOpen = false; viewModel.clearEditError() },
+        onSave = { date, start, end, task, note, allowOverlap ->
+            viewModel.saveManual(editingId, date, start, end, task, note, allowOverlap) { editorOpen = false }
         }, onDelete = { editingId?.let { viewModel.deleteManual(it) { editorOpen = false; editingId = null } } })
     if (showDetails && summary != null) FocusDetailsDialog(summary) { showDetails = false }
     if (showRules) AlertDialog(onDismissRequest = { showRules = false }, title = { Text("统计说明") },
@@ -169,7 +171,11 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, wide: Boolean, onReport: (L
                     FocusRhythm(value.value.current)
                 }
                 item(key = "heatmap", contentType = "heatmap", span = { GridItemSpan(maxLineSpan) }) {
-                    when (val calendar = heatmap) {
+                    val calendar = if (selection.period == StatisticsPeriod.MONTH) {
+                        if (value.value.current.range == selection.range) LoadState.Ready(value.value.current)
+                        else LoadState.Loading
+                    } else heatmap
+                    when (calendar) {
                         is LoadState.Ready -> FocusHeatmap(
                             summary = calendar.value,
                             selectedDate = selection.range.start.takeIf { selection.period == StatisticsPeriod.DAY },

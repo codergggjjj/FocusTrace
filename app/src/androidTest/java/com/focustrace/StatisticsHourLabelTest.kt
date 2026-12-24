@@ -1,6 +1,19 @@
 package com.focustrace
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -70,5 +83,65 @@ class StatisticsHourLabelTest {
             assertTrue("$label 应贴着对应柱顶显示，实际间距 $gap", gap >= 3.dp && gap <= 5.dp)
         }
         compose.onNodeWithTag("trend-selected-value").assertTextEquals("2024-06-13 · 55 分钟")
+    }
+
+    @Test fun weeklyTrendShowsEveryValueAndAllSevenDaysAtNarrowWidth() {
+        val zone = ZoneId.systemDefault()
+        val date = LocalDate.of(2024, 6, 10)
+        val durations = listOf(120L, 83L, 125L, 55L, 0L, 725L, 7L)
+        val records = durations.mapIndexedNotNull { index, minutes ->
+            if (minutes == 0L) return@mapIndexedNotNull null
+            val start = date.plusDays(index.toLong()).atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+            StatisticsRecord(FocusSessionEntity(id = index + 1L, type = 1, startTime = start,
+                endTime = start + minutes * 60_000, plannedSeconds = 0, focusSeconds = minutes * 60, status = 4), emptyList())
+        }
+        val summary = summarizeStatistics(records, statisticsRange(date, StatisticsPeriod.WEEK, zone))
+        val fontScale = mutableStateOf(1f)
+        compose.setContent {
+            val density = LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density, fontScale.value)) {
+                MaterialTheme { Box(Modifier.width(280.dp)) { StudyTrend(summary, StatisticsPeriod.WEEK) } }
+            }
+        }
+        for (scale in listOf(1f, 1.6f)) {
+            compose.runOnIdle { fontScale.value = scale }
+            val chart = compose.onNodeWithTag("trend-bars").getUnclippedBoundsInRoot()
+            var previousRight = chart.left
+            // Check all labels before touching any bar: no hidden Sunday or clipped text.
+            for ((index, expected) in listOf("2h", "1h23", "2h05", "55m", "0m", "12h05", "7m").withIndex()) {
+                val day = date.plusDays(index.toLong()).toString()
+                val column = compose.onNodeWithTag("trend-point-$day").assertIsDisplayed().getUnclippedBoundsInRoot()
+                assertTrue("$day 应完整位于图表内", column.left >= chart.left && column.right <= chart.right)
+                assertTrue("各列不应重叠", column.left >= previousRight)
+                previousRight = column.right
+                val label = compose.onNodeWithTag("trend-value-$day", useUnmergedTree = true)
+                    .assertIsDisplayed().assertTextEquals(expected)
+                val bounds = label.getUnclippedBoundsInRoot()
+                assertTrue("$expected 应完整位于其所在列", bounds.left >= column.left && bounds.right <= column.right)
+                val layouts = mutableListOf<TextLayoutResult>()
+                label.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                val layout = layouts.single()
+                assertTrue("$expected 不应截断，fontScale=$scale，列=$column，" +
+                    "overflowWidth=${layout.didOverflowWidth}，overflowHeight=${layout.didOverflowHeight}，" +
+                    "size=${layout.size}，constraints=${layout.layoutInput.constraints}，" +
+                    "paragraph=${layout.multiParagraph.width}x${layout.multiParagraph.height}，" +
+                    "style=${layout.layoutInput.style.fontSize}/${layout.layoutInput.style.lineHeight}",
+                    !layout.hasVisualOverflow)
+                val axisLayouts = mutableListOf<TextLayoutResult>()
+                compose.onNodeWithTag("trend-axis-$day", useUnmergedTree = true)
+                    .assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(axisLayouts) }
+                val axisLayout = axisLayouts.single()
+                assertTrue("$day 的星期标签必须完整，fontScale=$scale，列=$column，" +
+                    "overflowWidth=${axisLayout.didOverflowWidth}，overflowHeight=${axisLayout.didOverflowHeight}，" +
+                    "size=${axisLayout.size}，constraints=${axisLayout.layoutInput.constraints}，" +
+                    "paragraph=${axisLayout.multiParagraph.width}x${axisLayout.multiParagraph.height}，" +
+                    "style=${axisLayout.layoutInput.style.fontSize}/${axisLayout.layoutInput.style.lineHeight}",
+                    !axisLayout.hasVisualOverflow)
+            }
+        }
+        compose.onNodeWithTag("trend-point-${date.plusDays(6)}").performClick().assertIsSelected()
+        compose.onNodeWithTag("trend-point-$date").assertIsNotSelected()
+        compose.onNodeWithTag("trend-selected-value").assertTextEquals("2024-06-16 · 7 分钟")
+        compose.onNodeWithTag("trend-value-$date", useUnmergedTree = true).assertIsDisplayed().assertTextEquals("2h")
     }
 }

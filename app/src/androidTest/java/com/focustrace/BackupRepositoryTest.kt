@@ -16,6 +16,7 @@ import com.focustrace.data.repository.FocusBackgroundImageStore
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -23,7 +24,7 @@ import java.io.File
 class BackupRepositoryTest {
     @Test fun restoresRelationsAndSettingsAndRefusesActiveTimer() = runBlocking {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
-        val testRoot = File(target.cacheDir, "backup-repository-test").apply { mkdirs() }
+        val testRoot = File(target.cacheDir, "backup-repository-test-${System.nanoTime()}").apply { mkdirs() }
         val context = object : ContextWrapper(target) {
             override fun getApplicationContext(): Context = this
             override fun getFilesDir(): File = File(testRoot, "files").apply { mkdirs() }
@@ -52,13 +53,32 @@ class BackupRepositoryTest {
                 plannedSeconds = 0, status = 1))
             assertTrue(runCatching { repository.restore(uri) }.isFailure)
             assertEquals(20L, db.focusSessionDao().getSession(20)!!.id)
+            assertTrue(repository.safetyBackups().isEmpty())
             db.focusSessionDao().delete(db.focusSessionDao().getSession(20)!!)
 
             db.distractionDao().delete(db.distractionDao().getAll().first().single())
             db.focusSessionDao().delete(db.focusSessionDao().getSession(9)!!)
             db.taskDao().delete(db.taskDao().getTask(7)!!)
             store.update(UserSettings(pomodoroMinutes = 25))
+            db.taskDao().insert(TaskEntity(id = 21, title = "恢复前待办", targetMinutes = 30, createdAt = 1, updatedAt = 1))
+            db.focusSessionDao().insert(FocusSessionEntity(id = 22, taskId = 21, type = 1,
+                startTime = 1000, endTime = 601000, plannedSeconds = 0, focusSeconds = 600, status = 4))
+            // A nonempty directory blocks the safety archive path. No existing records may be replaced.
+            val blocked = File(context.filesDir, "focus_trace_safety_0.zip").apply { mkdirs() }
+            val marker = File(blocked, "blocked").apply { writeText("test") }
+            try {
+                assertTrue(runCatching { repository.restore(uri) }.isFailure)
+                assertEquals("恢复前待办", db.taskDao().getTask(21)?.title)
+                assertEquals(600L, db.focusSessionDao().getSession(22)?.focusSeconds)
+                assertEquals(25, store.settings.first().pomodoroMinutes)
+            } finally {
+                marker.delete()
+                blocked.delete()
+            }
             repository.restore(uri)
+            val beforeRestore = repository.safetyBackups().single()
+            assertEquals(1, beforeRestore.preview.taskCount)
+            assertEquals(1, beforeRestore.preview.sessionCount)
 
             assertEquals("操作系统", db.taskDao().getTask(7)?.title)
             assertEquals(-7L, db.taskDao().getTask(7)?.sortOrder)
@@ -67,6 +87,20 @@ class BackupRepositoryTest {
             assertEquals(40, store.settings.first().pomodoroMinutes)
             assertEquals(120, store.settings.first().dailyGoalMinutes)
             assertEquals(600, store.settings.first().weeklyGoalMinutes)
+
+            // Undo must restore the displaced records/settings and preserve the other safety copy.
+            repository.restoreSafetyBackup(beforeRestore.slot)
+            assertEquals("恢复前待办", db.taskDao().getTask(21)?.title)
+            assertEquals(600L, db.focusSessionDao().getSession(22)?.focusSeconds)
+            assertEquals(25, store.settings.first().pomodoroMinutes)
+            assertNull(db.taskDao().getTask(7))
+            val copies = repository.safetyBackups()
+            assertEquals(2, copies.size)
+            val replaced = copies.single { it.slot != beforeRestore.slot }
+            assertEquals(1, replaced.preview.taskCount)
+            repository.restoreSafetyBackup(replaced.slot)
+            assertEquals("操作系统", db.taskDao().getTask(7)?.title)
+            assertEquals(40, store.settings.first().pomodoroMinutes)
         } finally {
             store.update(previousSettings)
             db.close()

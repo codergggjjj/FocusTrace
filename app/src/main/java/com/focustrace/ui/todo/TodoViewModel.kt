@@ -72,16 +72,20 @@ class TodoViewModel(private val container: com.focustrace.data.AppContainer) : V
     val busy = _busy.asStateFlow()
     private val _error = MutableStateFlow<String?>(null)
     val error = _error.asStateFlow()
-    fun clearError() { _error.value = null }
-    fun addManual(date: String, start: String, end: String, taskId: Long?, note: String, done: () -> Unit) = write {
-        container.focusRepository.saveManual(null, date, start, end, taskId, note)
+    val manualOverlap = MutableStateFlow(false)
+    fun clearManualOverlap() { manualOverlap.value = false }
+    fun clearError() { _error.value = null; clearManualOverlap() }
+    fun addManual(date: String, start: String, end: String, taskId: Long?, note: String, allowOverlap: Boolean = false, done: () -> Unit) = write {
+        container.focusRepository.saveManual(null, date, start, end, taskId, note, allowOverlap)
         done()
     }
     private fun write(action: suspend () -> Unit) {
         if (_busy.value) return
         _busy.value = true
+        clearError()
         viewModelScope.launch {
             try { action() } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: com.focustrace.focus.ManualRecordOverlapException) { manualOverlap.value = true }
             catch (e: Exception) { _error.value = "保存失败，请重试。" }
             finally { _busy.value = false }
         }

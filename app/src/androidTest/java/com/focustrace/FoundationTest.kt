@@ -51,6 +51,7 @@ class FoundationTest {
             compose.onNodeWithText("专注时长（分钟）").performTextReplacement("120")
             selectManualTime(23, 59)
             compose.onNodeWithText("保存记录").assertIsNotEnabled()
+            compose.onNodeWithText("昨天").performClick()
             selectManualTime(14, 35)
             compose.onNodeWithText("结束时间（自动计算）").assertTextContains("16:35")
             compose.activityRule.scenario.recreate()
@@ -75,6 +76,12 @@ class FoundationTest {
     @Test fun manualRecordCanBeAddedEditedAndDeletedFromHistory() {
         val db = ApplicationProvider.getApplicationContext<FocusTraceApplication>().container.database
         var manualId: Long? = null
+        val overlapStart = java.time.LocalDate.now().minusDays(1).atTime(14, 0)
+            .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val overlappingId = runBlocking { db.focusSessionDao().insert(
+            com.focustrace.data.local.entity.FocusSessionEntity(type = 1, startTime = overlapStart,
+                endTime = overlapStart + 30 * 60_000L, plannedSeconds = 0, focusSeconds = 1800,
+                status = 4, source = "MANUAL", note = "overlap-fixture")) }
         try {
             compose.onAllNodesWithText("统计").onFirst().performClick()
             compose.onNodeWithText("查看专注记录").performClick()
@@ -89,12 +96,18 @@ class FoundationTest {
             compose.onNodeWithText("备注（可选）").performScrollTo().performTextInput("手动界面验证")
             compose.activityRule.scenario.recreate()
             compose.onNodeWithText("保存记录").performClick()
+            compose.onNodeWithText("专注时间重叠").assertExists()
+            compose.onNodeWithText("返回修改").performClick()
+            assertFalse(runBlocking { db.focusSessionDao().getAll().first().any { it.note == "手动界面验证" } })
+            compose.onNodeWithText("保存记录").performClick()
+            compose.onNodeWithText("仍然保存").performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithText("添加专注记录").fetchSemanticsNodes().isEmpty() }
             manualId = runBlocking { db.focusSessionDao().getAll().first().single { it.note == "手动界面验证" }.id }
             compose.onNodeWithTag("statistics-records").performScrollToNode(hasTestTag("study-session-$manualId"))
             compose.onNodeWithTag("study-session-$manualId").performClick()
             compose.onNodeWithText("专注时长（分钟）").performTextReplacement("60")
             compose.onNodeWithText("保存记录").performClick()
+            compose.onNodeWithText("仍然保存").performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithText("编辑专注记录").fetchSemanticsNodes().isEmpty() }
             assertEquals(3600L, runBlocking { db.focusSessionDao().getSession(manualId!!)!!.focusSeconds })
             compose.onNodeWithTag("study-session-$manualId").performClick()
@@ -105,7 +118,10 @@ class FoundationTest {
             compose.waitUntil(5000) { compose.onAllNodesWithTag("study-session-$manualId").fetchSemanticsNodes().isEmpty() }
             assertNull(runBlocking { db.focusSessionDao().getSession(manualId!!) })
         } finally {
-            runBlocking { manualId?.let { db.focusSessionDao().getSession(it)?.let { row -> db.focusSessionDao().delete(row) } } }
+            runBlocking {
+                manualId?.let { db.focusSessionDao().getSession(it)?.let { row -> db.focusSessionDao().delete(row) } }
+                db.focusSessionDao().getSession(overlappingId)?.let { db.focusSessionDao().delete(it) }
+            }
         }
     }
 

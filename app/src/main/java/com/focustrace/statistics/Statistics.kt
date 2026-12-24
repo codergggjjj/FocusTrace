@@ -36,6 +36,13 @@ fun statisticsRange(date: LocalDate, period: StatisticsPeriod, zone: ZoneId): St
     return StatisticsRange(start, end, zone)
 }
 
+internal fun elapsedStatisticsDays(range: StatisticsRange, today: LocalDate = LocalDate.now(range.zone)): Int =
+    ChronoUnit.DAYS.between(range.start, minOf(range.endExclusive, today.plusDays(1))).toInt().coerceAtLeast(1)
+
+internal fun elapsedStatisticsMonths(range: StatisticsRange, today: LocalDate = LocalDate.now(range.zone)): Int =
+    ChronoUnit.MONTHS.between(YearMonth.from(range.start),
+        YearMonth.from(minOf(range.endExclusive.minusDays(1), today)).plusMonths(1)).toInt().coerceAtLeast(1)
+
 fun previousStatisticsRange(range: StatisticsRange, period: StatisticsPeriod): StatisticsRange {
     val start = when (period) {
         StatisticsPeriod.DAY -> range.start.minusDays(1)

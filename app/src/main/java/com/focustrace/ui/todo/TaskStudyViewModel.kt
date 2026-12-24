@@ -49,18 +49,21 @@ class TaskStudyViewModel(
     val error = _error.asStateFlow()
     fun chooseDays(value: Int) { require(value == 7 || value == 30); savedState["studyDays"] = value }
     fun retry() { reload.value += 1 }
-    fun clearError() { _error.value = null }
-    fun saveManual(id: Long?, date: String, start: String, end: String, task: Long?, note: String, done: () -> Unit) =
-        write(done) { focusRepository.saveManual(id, date, start, end, task, note) }
+    val manualOverlap = MutableStateFlow(false)
+    fun clearManualOverlap() { manualOverlap.value = false }
+    fun clearError() { _error.value = null; clearManualOverlap() }
+    fun saveManual(id: Long?, date: String, start: String, end: String, task: Long?, note: String, allowOverlap: Boolean = false, done: () -> Unit) =
+        write(done) { focusRepository.saveManual(id, date, start, end, task, note, allowOverlap) }
     fun deleteManual(id: Long, done: () -> Unit) = write(done) { focusRepository.deleteManual(id) }
     fun deleteRecord(id: Long, done: () -> Unit) = write(done) { focusRepository.deleteRecord(id) }
     private fun write(done: () -> Unit, action: suspend () -> Unit) {
         if (_saving.value) return
         _saving.value = true
-        _error.value = null
+        clearError()
         viewModelScope.launch {
             try { action(); done() }
             catch (e: CancellationException) { throw e }
+            catch (_: com.focustrace.focus.ManualRecordOverlapException) { manualOverlap.value = true }
             catch (e: Exception) { _error.value = e.message ?: "保存失败，请重试" }
             finally { _saving.value = false }
         }

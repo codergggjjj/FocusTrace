@@ -7,6 +7,8 @@ import com.focustrace.data.datastore.UserSettings
 import com.focustrace.data.local.entity.*
 import com.focustrace.focus.MusicSource
 import com.focustrace.focus.phoneStudyKey
+import com.focustrace.lifecycle.FocusLifecyclePendingException
+import com.focustrace.notification.FocusTimerService
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
@@ -14,7 +16,7 @@ data class FocusUiState(val ready: Boolean = false, val session: FocusSessionEnt
     val tasks: List<TaskEntity> = emptyList(), val settings: UserSettings = UserSettings(),
     val distractions: List<DistractionEventEntity> = emptyList(), val lifecycleError: String? = null,
     val busy: Boolean = false, val error: String? = null, val backgroundId: String? = null,
-    val phoneStudySession: String? = null) {
+    val phoneStudySession: String? = null, val notificationError: String? = null) {
     val phoneStudyEnabled: Boolean get() = session?.phoneStudyKey?.let { it == phoneStudySession } == true
 }
 data class TimerUiState(val remainingSeconds: Long = 0, val elapsedSeconds: Long = 0)
@@ -80,6 +82,9 @@ class FocusViewModel(private val container: AppContainer) : ViewModel() {
             container.lifecycle.error.collect { message -> _state.update { it.copy(lifecycleError = message) } }
         }
         viewModelScope.launch {
+            FocusTimerService.startError.collect { message -> _state.update { it.copy(notificationError = message) } }
+        }
+        viewModelScope.launch {
             container.settingsRepository.phoneStudySession.collect { key ->
                 _state.update { it.copy(phoneStudySession = key) }
             }
@@ -105,11 +110,22 @@ class FocusViewModel(private val container: AppContainer) : ViewModel() {
                     delay(1000)
                     true
                 }.collectLatest { session ->
-                // Keep active timer transitions, but do not poll Room for paused/finished/absent sessions.
+                publishSession(session)
+                // Room changes replace the persisted anchor. Between emissions the UI
+                // only computes the display; the service handles deadline transitions.
                 do {
-                    try { refresh() } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { _state.update { it.copy(error = "无法恢复专注记录，请重试") } }
-                    if (session?.status !in listOf(1, 3) || session?.backgroundWall != null) break
+                    if (_state.value.session != session) break
+                    val elapsed = updateTimer(session)
+                    if (session == null || session.status !in listOf(1, 3) || session.backgroundWall != null) break
+                    // If the foreground service could not start or has stopped,
+                    // the open page still reconciles a due deadline.
+                    if (!FocusTimerService.isReconciling && !_state.value.busy &&
+                        engine.needsAdvance(session, elapsed) && _state.value.lifecycleError == null) {
+                        try { refresh() } catch (e: CancellationException) { throw e }
+                        catch (_: FocusLifecyclePendingException) { /* The ordered queue will recover. */ }
+                        catch (_: Exception) { _state.update { it.copy(error = "无法恢复专注记录，请重试") } }
+                        if (_state.value.session != session) break
+                    }
                     delay(1000)
                 } while (isActive)
             }
@@ -117,12 +133,18 @@ class FocusViewModel(private val container: AppContainer) : ViewModel() {
     }
     private suspend fun refresh() {
         container.lifecycle.awaitEvents()
-        val s = engine.refresh()
+        publishSession(engine.refresh())
+    }
+    private fun publishSession(s: FocusSessionEntity?) {
+        updateTimer(s)
+        _state.update { it.copy(ready = true, session = s) }
+    }
+    private fun updateTimer(s: FocusSessionEntity?): Long {
         val total = if (s?.status == 3) s.restSeconds else s?.plannedSeconds ?: 0
         val elapsed = s?.let(engine::elapsed) ?: 0
         val remaining = if (s == null || s.status == 4) 0 else ((total * 1000 - elapsed).coerceAtLeast(0) + 999) / 1000
         _timer.value = TimerUiState(remaining, elapsed / 1000)
-        _state.update { it.copy(ready = true, session = s) }
+        return elapsed
     }
     private fun action(
         waitForLifecycle: Boolean = true,
@@ -137,6 +159,9 @@ class FocusViewModel(private val container: AppContainer) : ViewModel() {
                 block()
                 refresh()
             } catch (e: CancellationException) { throw e }
+            catch (_: FocusLifecyclePendingException) {
+                _state.update { it.copy(error = "计时操作未确认，请查看当前状态后重试。") }
+            }
             catch (e: Exception) { _state.update { it.copy(error = failureMessage) } }
             finally { _state.update { it.copy(busy = false) } }
         }

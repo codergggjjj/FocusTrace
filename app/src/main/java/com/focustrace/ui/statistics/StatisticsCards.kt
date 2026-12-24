@@ -18,6 +18,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle as ComposeTextStyle
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -146,13 +151,35 @@ internal fun StudyTrend(summary: StatisticsSummary, period: StatisticsPeriod, wi
     }
     val activeIndex = selected.coerceIn(0, (points.size - 1).coerceAtLeast(0))
     val maximum = remember(points) { points.maxOfOrNull { it.seconds }?.coerceAtLeast(1) ?: 1 }
-    val average = remember(points) { if (points.isEmpty()) 0 else points.sumOf { it.seconds } / points.size }
+    val average = remember(points, period, today, summary.range) {
+        val elapsed = when (period) {
+            StatisticsPeriod.DAY -> points.size.coerceAtLeast(1)
+            StatisticsPeriod.YEAR -> elapsedStatisticsMonths(summary.range, today)
+            else -> elapsedStatisticsDays(summary.range, today)
+        }
+        points.sumOf { it.seconds } / elapsed
+    }
     val peak = remember(points) { points.maxByOrNull { it.seconds } }
     StatisticsSection(if (period == StatisticsPeriod.DAY) "按小时专注" else "专注趋势", null) {
         if (points.all { it.seconds == 0L }) EmptyChart("这个周期还没有有效专注")
         else {
             if (period == StatisticsPeriod.DAY) {
                 CompactHourBars(points, maximum, activeIndex, { selected = it }, "trend-bars")
+            } else if (period == StatisticsPeriod.WEEK) {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val spacing = 2.dp
+                    val labelStyle = MaterialTheme.typography.labelSmall.copy(
+                        fontFeatureSettings = "tnum", fontWeight = FontWeight.Medium, letterSpacing = 0.sp)
+                    val columnPixels = with(LocalDensity.current) {
+                        (maxWidth - spacing * (points.size - 1)).toPx() / points.size
+                    }
+                    val fittedStyle = fitWeeklyLabelStyle(points, labelStyle, (columnPixels - 2f).toInt().coerceAtLeast(1))
+                    Row(Modifier.fillMaxWidth().testTag("trend-bars"), horizontalArrangement = Arrangement.spacedBy(spacing)) {
+                        points.forEachIndexed { index, point ->
+                            TrendBar(point, maximum, activeIndex == index, Modifier.weight(1f), fittedStyle) { selected = index }
+                        }
+                    }
+                }
             } else {
                 val listState = rememberLazyListState()
                 LaunchedEffect(summary.range.start, period) {
@@ -161,9 +188,9 @@ internal fun StudyTrend(summary: StatisticsSummary, period: StatisticsPeriod, wi
                 }
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val spacing = 6.dp
-                    val fontScale = LocalDensity.current.fontScale
-                    val labelWidth = points.maxOfOrNull { trendDuration(it.seconds).length } ?: 4
-                    val minBarWidth = maxOf(42.dp, (labelWidth * 7f * fontScale + 8f).dp)
+                    val labelWidth = trendLabelWidth(points, MaterialTheme.typography.labelMedium.copy(
+                        fontFeatureSettings = "tnum", fontWeight = FontWeight.Medium))
+                    val minBarWidth = maxOf(42.dp, with(LocalDensity.current) { labelWidth.toDp() } + 8.dp)
                     val barWidth = if (wide) ((maxWidth - spacing * (points.size - 1)) / points.size)
                         .coerceIn(minBarWidth, maxOf(96.dp, minBarWidth)) else minBarWidth
                     LazyRow(state = listState,
@@ -199,31 +226,70 @@ private fun trendDuration(seconds: Long): String {
     }
 }
 
+private fun widestTrendLabel(points: List<TrendPoint>, style: ComposeTextStyle, measurer: TextMeasurer): Int =
+    points.maxOf { point ->
+        listOf(trendDuration(point.seconds), point.shortLabel).maxOf { value ->
+            measurer.measure(AnnotatedString(value), style, softWrap = false, maxLines = 1).size.width
+        }
+    }
+
 @Composable
-private fun TrendBar(point: TrendPoint, maximum: Long, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun trendLabelWidth(points: List<TrendPoint>, style: ComposeTextStyle): Int {
+    val measurer = rememberTextMeasurer()
+    return remember(points, style, measurer) { widestTrendLabel(points, style, measurer) }
+}
+
+@Composable
+private fun fitWeeklyLabelStyle(points: List<TrendPoint>, style: ComposeTextStyle, availablePixels: Int): ComposeTextStyle {
+    val measurer = rememberTextMeasurer()
+    return remember(points, style, availablePixels, measurer) {
+        if (widestTrendLabel(points, style, measurer) <= availablePixels) style
+        else {
+            fun scaled(scale: Float) = style.copy(fontSize = style.fontSize * scale, lineHeight = style.lineHeight * scale)
+            var low = .01f
+            var high = 1f
+            repeat(8) {
+                val middle = (low + high) / 2f
+                if (widestTrendLabel(points, scaled(middle), measurer) <= availablePixels) low = middle
+                else high = middle
+            }
+            scaled(low)
+        }
+    }
+}
+
+@Composable
+private fun TrendBar(point: TrendPoint, maximum: Long, selected: Boolean, modifier: Modifier,
+    compactStyle: ComposeTextStyle? = null, onClick: () -> Unit) {
     val color = when {
         selected -> MaterialTheme.colorScheme.primary
         point.current -> MaterialTheme.colorScheme.primary.copy(alpha = .58f)
         else -> MaterialTheme.colorScheme.primary.copy(alpha = .28f)
     }
-    Column(modifier.clickable(onClick = onClick).semantics {
+    Column(modifier.testTag("trend-point-${point.key}").clickable(onClick = onClick).semantics {
         contentDescription = "${point.fullLabel}，${formatDuration(point.seconds)}"
+        this.selected = selected
     }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        val labelSpace = with(LocalDensity.current) { 22.sp.toDp() } + 4.dp
+        val valueStyle = (compactStyle ?: MaterialTheme.typography.labelMedium).copy(
+            fontFeatureSettings = "tnum", fontWeight = FontWeight.Medium)
+        val minLabelHeight = with(LocalDensity.current) { valueStyle.lineHeight.toDp() } + 1.dp
+        val labelSpace = maxOf(with(LocalDensity.current) { 22.sp.toDp() }, minLabelHeight + 1.dp) + 4.dp
         Box(Modifier.height(88.dp + labelSpace).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (selected) {
-                    Text(trendDuration(point.seconds), style = MaterialTheme.typography.labelMedium.copy(
-                        fontFeatureSettings = "tnum", fontWeight = FontWeight.Medium),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                }
-                Box(Modifier.width(20.dp)
+                Text(trendDuration(point.seconds), modifier = Modifier.fillMaxWidth().heightIn(min = minLabelHeight)
+                    .testTag("trend-value-${point.key}"),
+                    style = valueStyle, textAlign = TextAlign.Center, softWrap = false,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Box(Modifier.width(if (compactStyle == null) 20.dp else 16.dp)
                     .height((88f * point.seconds.toFloat() / maximum).coerceAtLeast(if (point.seconds > 0) 4f else 0f).dp)
                     .testTag("trend-column-${point.key}")
                     .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp)).background(color))
             }
         }
-        ChartLabel(point.shortLabel)
+        val axisStyle = compactStyle ?: MaterialTheme.typography.labelSmall
+        ChartLabel(point.shortLabel, Modifier.fillMaxWidth()
+            .heightIn(min = with(LocalDensity.current) { axisStyle.lineHeight.toDp() } + 1.dp)
+            .testTag("trend-axis-${point.key}"), axisStyle)
     }
 }
 
@@ -253,10 +319,10 @@ private fun CompactHourBars(points: List<TrendPoint>, maximum: Long, selected: I
 }
 
 @Composable
-private fun ChartLabel(value: String, modifier: Modifier = Modifier) {
-    Text(value, modifier, style = MaterialTheme.typography.labelSmall,
+private fun ChartLabel(value: String, modifier: Modifier = Modifier, style: ComposeTextStyle = MaterialTheme.typography.labelSmall) {
+    Text(value, modifier, style = style,
         fontWeight = FontWeight.Normal, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        textAlign = TextAlign.Center, maxLines = 1)
+        textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
 }
 
 @Composable

@@ -38,6 +38,13 @@ class NotificationTest {
             withTimeout(5_000) {
                 while (app.container.database.focusSessionDao().latest()?.status != 1) delay(100)
             }
+            // An in-app timer action changes the Room anchor without sending a
+            // notification command. The service must observe that state too.
+            waitForNotification(manager, "暂停")
+            app.container.pomodoro.pause()
+            waitForNotification(manager, "继续")
+            app.container.pomodoro.resume()
+            waitForNotification(manager, "暂停")
             waitForNotification(manager, "结束").notification.actions
                 .first { it.title.toString() == "结束" }.actionIntent.send()
             withTimeout(5_000) {

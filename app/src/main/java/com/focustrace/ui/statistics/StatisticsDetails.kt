@@ -32,7 +32,7 @@ internal fun StudyRecordsDialog(state: LoadState<StatisticsSummary>, onDismiss: 
             is LoadState.Ready -> {
                 val summary = state.value
                 val formatter = remember(summary.range.zone) { DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(summary.range.zone) }
-                Text("${summary.range.start} · ${summary.sessions.size} 条记录", style = MaterialTheme.typography.bodySmall)
+                Text("${summary.range.start} · ${summary.sessions.size} 条记录 · 按开始时间倒序", style = MaterialTheme.typography.bodySmall)
                 LazyColumn(Modifier.weight(1f).testTag("statistics-records"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (summary.sessions.isEmpty()) item { Text("暂无专注记录") }
                     items(summary.sessions, key = { it.id }, contentType = { "session" }) { session ->
@@ -66,7 +66,7 @@ internal fun StudyRecordsDialog(state: LoadState<StatisticsSummary>, onDismiss: 
 @Composable
 internal fun FocusDetailsDialog(summary: StatisticsSummary, onDismiss: () -> Unit) {
     val totals = summary.totals
-    val elapsedDays = summary.days.count { it.date <= LocalDate.now(summary.range.zone) }.coerceAtLeast(1)
+    val elapsedDays = elapsedStatisticsDays(summary.range)
     AlertDialog(onDismissRequest = onDismiss, title = { Text("本期指标") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             DetailMetric("日均专注", compactDuration(totals.focusSeconds / elapsedDays))
@@ -85,7 +85,7 @@ internal fun RecentRecordsSection(summary: StatisticsSummary, onAdd: () -> Unit,
     onEdit: (Long) -> Unit, onReport: (Long) -> Unit) {
     val time = remember(summary.range.zone) { DateTimeFormatter.ofPattern("HH:mm").withZone(summary.range.zone) }
     val records = summary.sessions.take(4)
-    StatisticsSection("专注记录", "${summary.sessions.size} 条") {
+    StatisticsSection("专注记录", "开始时间 ↓ · ${summary.sessions.size} 条") {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledTonalButton(onClick = onAdd, modifier = Modifier.weight(1f)) { Text("手动补录") }
             TextButton(onClick = onAll, modifier = Modifier.weight(1f)) { Text("查看全部") }

@@ -15,7 +15,6 @@ data class StatisticsSelection(val period: StatisticsPeriod, val range: Statisti
 class StatisticsViewModel(repository: StatisticsRepository,
     private val focusRepository: com.focustrace.data.repository.FocusRepository,
     taskRepository: com.focustrace.data.repository.TaskRepository,
-    private val settingsRepository: com.focustrace.data.repository.SettingsRepository,
     private val savedState: SavedStateHandle = SavedStateHandle()) : ViewModel() {
     val selectedTitle = savedState.getStateFlow<String?>("statisticsTaskTitle", null)
     val tasks = taskRepository.allTasks
@@ -27,27 +26,28 @@ class StatisticsViewModel(repository: StatisticsRepository,
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LoadState.Loading)
     val saving = MutableStateFlow(false)
     val editError = MutableStateFlow<String?>(null)
-    fun clearEditError() { editError.value = null }
+    val manualOverlap = MutableStateFlow(false)
+    fun clearManualOverlap() { manualOverlap.value = false }
+    fun clearEditError() { editError.value = null; clearManualOverlap() }
     private fun changeRecord(onSuccess: () -> Unit, action: suspend () -> Unit) {
         if (saving.value) return
         saving.value = true
-        editError.value = null
+        clearEditError()
         viewModelScope.launch {
             try { action(); onSuccess() }
             catch (e: CancellationException) { throw e }
+            catch (_: com.focustrace.focus.ManualRecordOverlapException) { manualOverlap.value = true }
             catch (e: Exception) { editError.value = e.message ?: "保存失败，请重试" }
             finally { saving.value = false }
         }
     }
-    fun saveManual(id: Long?, date: String, start: String, end: String, taskId: Long?, note: String, onSuccess: () -> Unit) =
+    fun saveManual(id: Long?, date: String, start: String, end: String, taskId: Long?, note: String, allowOverlap: Boolean = false, onSuccess: () -> Unit) =
         changeRecord(onSuccess) {
-            focusRepository.saveManual(id, date, start, end, taskId, note)
+            focusRepository.saveManual(id, date, start, end, taskId, note, allowOverlap)
             viewDay(LocalDate.parse(date.trim()))
         }
     fun deleteManual(id: Long, onSuccess: () -> Unit) = changeRecord(onSuccess) { focusRepository.deleteManual(id) }
     fun deleteRecord(id: Long, onSuccess: () -> Unit) = changeRecord(onSuccess) { focusRepository.deleteRecord(id) }
-    fun saveLearningGoals(daily: Int, weekly: Int, onSuccess: () -> Unit) =
-        changeRecord(onSuccess) { settingsRepository.setLearningGoals(daily, weekly) }
     private val period = savedState.getStateFlow("statisticsPeriod", StatisticsPeriod.DAY.name)
     private val anchor = savedState.getStateFlow<Long?>("statisticsAnchor", null)
     private val reload = MutableStateFlow(0)
@@ -59,23 +59,11 @@ class StatisticsViewModel(repository: StatisticsRepository,
         val range = statisticsRange(day?.let(LocalDate::ofEpochDay) ?: today, selected, zone)
         return StatisticsSelection(selected, range, range.start < statisticsRange(today, selected, zone).start)
     }
-    // Learning goals always cover all tasks today / this week, independently of historical filters.
-    val learningGoals = reload.flatMapLatest {
-        combine(calendar,
-            settingsRepository.settings.map { it.dailyGoalMinutes to it.weeklyGoalMinutes }.distinctUntilChanged()
-        ) { date, targets -> date to targets }
-            .flatMapLatest { (date, targets) -> repository.learningGoals(date.first, date.second, targets.first, targets.second) }
-            .asLoadState()
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LoadState.Loading)
     val selection = combine(period, anchor, calendar) { p, a, c -> selection(p, a, c.first, c.second) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), selection(period.value, anchor.value, LocalDate.now(), ZoneId.systemDefault()))
     val uiState = combine(selection, selectedTitle, reload) { selected, title, _ -> selected to title }
         .flatMapLatest { (selected, title) ->
         repository.dashboard(selected.range, selected.period, title = title).asLoadState()
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LoadState.Loading)
-    val habits = combine(calendar, selectedTitle, reload) { current, title, _ -> current to title }
-        .flatMapLatest { (current, title) ->
-        repository.habits(current.first, current.second, title = title).asLoadState().onStart { emit(LoadState.Loading) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LoadState.Loading)
     val heatmap = combine(selection, selectedTitle, reload) { selected, title, attempt ->
         val today = LocalDate.now(selected.range.zone)
@@ -83,9 +71,12 @@ class StatisticsViewModel(repository: StatisticsRepository,
             if (selected.range.start.year == today.year) today.withDayOfMonth(1)
             else selected.range.endExclusive.minusMonths(1).withDayOfMonth(1)
         } else selected.range.start
-        Triple(statisticsRange(monthAnchor, StatisticsPeriod.MONTH, selected.range.zone), title, attempt)
-    }.distinctUntilChanged().flatMapLatest { (range, title, _) ->
-        repository.statistics(range, taskId = null, title = title).asLoadState()
+        // The screen already has the entire matching month in its current dashboard.
+        if (selected.period == StatisticsPeriod.MONTH) null
+        else Triple(statisticsRange(monthAnchor, StatisticsPeriod.MONTH, selected.range.zone), title, attempt)
+    }.distinctUntilChanged().flatMapLatest { query ->
+        if (query == null) flowOf<LoadState<StatisticsSummary>>(LoadState.Loading)
+        else repository.statistics(query.first, taskId = null, title = query.second).asLoadState()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LoadState.Loading)
     fun viewDay(date: LocalDate) {
         savedState["statisticsAnchor"] = date.toEpochDay()

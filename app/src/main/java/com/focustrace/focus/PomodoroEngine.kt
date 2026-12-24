@@ -16,15 +16,20 @@ fun TimerClock.snapshot() = TimerInstant(wall(), elapsed(), boot())
 internal val FocusSessionEntity.phoneStudyKey: String get() = "$id:$startTime"
 interface TimerClock { fun wall(): Long; fun elapsed(): Long; fun boot(): Int }
 class AndroidTimerClock(private val context: Context) : TimerClock {
+    @Volatile private var cachedBootCount: Int? = null
     override fun wall() = System.currentTimeMillis()
     override fun elapsed() = SystemClock.elapsedRealtime()
-    override fun boot() = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+    // A process cannot survive a device reboot. Avoid querying Settings on every tick;
+    // if this platform cannot supply a boot count, keep the existing wall-clock fallback.
+    override fun boot(): Int = cachedBootCount ?: Settings.Global.getInt(
+        context.contentResolver, Settings.Global.BOOT_COUNT, -1
+    ).also { if (it >= 0) cachedBootCount = it }
 }
 
 class PomodoroEngine(private val db: FocusTraceDatabase, private val clock: TimerClock) {
     private val lock = Mutex()
     private val dao = db.focusSessionDao()
-    private var foreground = true
+    @Volatile private var foreground = true
     fun elapsed(s: FocusSessionEntity): Long = elapsedAt(s, clock.snapshot())
     internal fun elapsedAt(s: FocusSessionEntity, at: TimerInstant): Long {
         if (s.backgroundWall != null) return s.elapsedMillis
@@ -33,6 +38,13 @@ class PomodoroEngine(private val db: FocusTraceDatabase, private val clock: Time
             else at.wall - s.anchorWall
         return s.elapsedMillis + delta.coerceAtLeast(0)
     }
+    /** Local countdown readers only need a transaction when a state transition is due. */
+    internal fun needsAdvance(s: FocusSessionEntity, elapsedMillis: Long = elapsed(s)): Boolean =
+        when (s.status) {
+            1 -> s.type == 0 && s.backgroundWall == null && elapsedMillis >= s.plannedSeconds * 1000
+            3 -> (foreground || !s.autoFocus) && elapsedMillis >= s.restSeconds * 1000
+            else -> false
+        }
     private fun anchored(s: FocusSessionEntity, at: TimerInstant = clock.snapshot()) = s.copy(anchorWall = at.wall, anchorElapsed = at.elapsed, bootCount = at.boot)
     private suspend fun taskTitle(taskId: Long?): String = if (taskId == null) "自由专注"
         else checkNotNull(db.taskDao().getTask(taskId)) { "待办已被删除" }.title

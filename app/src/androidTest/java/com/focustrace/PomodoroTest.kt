@@ -35,6 +35,44 @@ class PomodoroTest {
         override fun boot() = bootId
         fun advance(ms: Long) { time += ms; mono += ms }
     }
+    @Test fun localTicksOnlyRequireReconciliationAtEligibleDeadlines() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), FocusTraceDatabase::class.java).build()
+        try {
+            val clock = Clock()
+            val engine = PomodoroEngine(db, clock)
+            engine.start(null, 60, 10, true, true)
+            val running = engine.refresh()!!
+            clock.advance(59_999)
+            assertFalse(engine.needsAdvance(running))
+            assertEquals(59_999L, engine.elapsed(running))
+            assertEquals(running, db.focusSessionDao().latest())
+            clock.advance(1)
+            assertTrue(engine.needsAdvance(running))
+            val rest = engine.refresh()!!
+            assertEquals(3, rest.status)
+            engine.onScreenExempt()
+            clock.advance(10_000)
+            // Auto-next is deferred while backgrounded, even if the local tick sees zero.
+            assertFalse(engine.needsAdvance(rest))
+            engine.onForeground()
+            val next = engine.refresh()!!
+            assertEquals(1, next.status)
+            assertNotEquals(running.id, next.id)
+            engine.pause()
+            clock.advance(90_000)
+            assertFalse(engine.needsAdvance(engine.refresh()!!))
+            engine.resume()
+            engine.onBackground(3)
+            clock.advance(90_000)
+            assertFalse(engine.needsAdvance(engine.refresh()!!))
+            engine.finish()
+            engine.startStopwatch(null)
+            val stopwatch = engine.refresh()!!
+            clock.advance(90_000_000)
+            assertFalse(engine.needsAdvance(stopwatch))
+            assertEquals(90_000_000L, engine.elapsed(stopwatch))
+        } finally { db.close() }
+    }
     @Test fun pauseRestoreCompleteAndRestAreTimestampBased() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), FocusTraceDatabase::class.java).build()
         try {

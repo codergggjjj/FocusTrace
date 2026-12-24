@@ -34,6 +34,8 @@ fun ProfileScreen(viewModel: SettingsViewModel, musicViewModel: MusicLibraryView
     val error by viewModel.error.collectAsStateWithLifecycle()
     val backupPreview by viewModel.backupPreview.collectAsStateWithLifecycle()
     val backupMessage by viewModel.backupMessage.collectAsStateWithLifecycle()
+    val safetyBackups by viewModel.safetyBackups.collectAsStateWithLifecycle()
+    LaunchedEffect(showingBackup) { if (showingBackup) viewModel.loadSafetyBackups() }
     val loaded = (state as? LoadState.Ready)?.value
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) viewModel.importBackground(uri)
@@ -59,6 +61,7 @@ fun ProfileScreen(viewModel: SettingsViewModel, musicViewModel: MusicLibraryView
         onChooseImage = { imagePicker.launch("image/*") },
         onDismiss = { editingBackground = false })
     if (showingBackup) BackupDialog(backupPreview, busy, backupMessage,
+        safetyBackups = safetyBackups, onSafetyBackup = viewModel::inspectSafetyBackup,
         onExport = { backupCreator.launch("FocusTrace-backup.zip") },
         onImport = { backupPicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
         onRestore = viewModel::restoreBackup,

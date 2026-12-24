@@ -36,6 +36,7 @@ fun TaskStudyScreen(viewModel: TaskStudyViewModel, onBack: () -> Unit, onReport:
     val days by viewModel.days.collectAsStateWithLifecycle()
     val busy by viewModel.saving.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
+    val overlapWarning by viewModel.manualOverlap.collectAsStateWithLifecycle()
     var editorOpen by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var deletingId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -49,9 +50,10 @@ fun TaskStudyScreen(viewModel: TaskStudyViewModel, onBack: () -> Unit, onReport:
     if (editorOpen && data != null && (editingId == null || record != null)) {
         ManualRecordDialog(record, LoadState.Ready(data.tasks), busy, error,
             defaultTaskId = viewModel.taskId,
-            onDismiss = { editorOpen = false },
-            onSave = { date, start, end, task, note ->
-                viewModel.saveManual(editingId, date, start, end, task, note) { editorOpen = false }
+            overlapWarning = overlapWarning, onDismissOverlap = viewModel::clearManualOverlap,
+            onDismiss = { editorOpen = false; viewModel.clearError() },
+            onSave = { date, start, end, task, note, allowOverlap ->
+                viewModel.saveManual(editingId, date, start, end, task, note, allowOverlap) { editorOpen = false }
             }, onDelete = { editingId?.let { viewModel.deleteManual(it) { editorOpen = false } } })
     }
     Column(Modifier.fillMaxSize()) {

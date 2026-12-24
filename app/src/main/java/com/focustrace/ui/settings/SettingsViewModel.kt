@@ -6,6 +6,7 @@ import android.net.Uri
 import com.focustrace.data.repository.SettingsRepository
 import com.focustrace.data.repository.BackupRepository
 import com.focustrace.data.repository.BackupPreview
+import com.focustrace.data.repository.SafetyBackup
 import com.focustrace.data.datastore.UserSettings
 import com.focustrace.data.datastore.ThemeMode
 import com.focustrace.ui.components.*
@@ -20,6 +21,9 @@ class SettingsViewModel(private val repository: SettingsRepository, private val 
     private val _error = MutableStateFlow<String?>(null)
     val error = _error.asStateFlow()
     private var importUri: Uri? = null
+    private var safetySlot: Int? = null
+    private val _safetyBackups = MutableStateFlow<List<SafetyBackup>>(emptyList())
+    val safetyBackups = _safetyBackups.asStateFlow()
     private val _backupPreview = MutableStateFlow<BackupPreview?>(null)
     val backupPreview = _backupPreview.asStateFlow()
     private val _backupMessage = MutableStateFlow<String?>(null)
@@ -30,24 +34,40 @@ class SettingsViewModel(private val repository: SettingsRepository, private val 
         _backupMessage.value = "备份已保存：${summary.taskCount} 个待办、${summary.sessionCount} 条专注记录。"
     }
 
+    fun loadSafetyBackups() = backupAction { _safetyBackups.value = backup.safetyBackups() }
+
     fun inspectBackup(uri: Uri) = backupAction {
         _backupPreview.value = backup.inspect(uri)
         importUri = uri
+        safetySlot = null
+    }
+
+    fun inspectSafetyBackup(copy: SafetyBackup) = backupAction {
+        val current = backup.safetyBackups().firstOrNull { it.slot == copy.slot }
+            ?: error("安全备份已不存在，请重新选择")
+        importUri = null
+        safetySlot = current.slot
+        _backupPreview.value = current.preview
     }
 
     fun restoreBackup() {
-        val uri = importUri ?: return
+        val uri = importUri
+        val slot = safetySlot
+        if (uri == null && slot == null) return
         backupAction {
-            val summary = backup.restore(uri)
+            val summary = if (slot != null) backup.restoreSafetyBackup(slot) else backup.restore(requireNotNull(uri))
             importUri = null
+            safetySlot = null
             _backupPreview.value = null
-            _backupMessage.value = "恢复完成：${summary.taskCount} 个待办、${summary.sessionCount} 条专注记录。"
+            _safetyBackups.value = backup.safetyBackups()
+            _backupMessage.value = "恢复完成：${summary.taskCount} 个待办、${summary.sessionCount} 条专注记录。恢复前的数据已保存为安全备份。"
         }
     }
 
     fun cancelBackupImport() {
         if (_busy.value) return
         importUri = null
+        safetySlot = null
         _backupPreview.value = null
     }
 

@@ -13,14 +13,9 @@ import com.focustrace.statistics.StatisticsPeriod
 import com.focustrace.statistics.statisticsRange
 import com.focustrace.data.local.dao.FocusSessionDao
 import com.focustrace.data.local.dao.GoalFocusTotals
-import com.focustrace.data.repository.TaskRepository
-import com.focustrace.ui.components.LoadState
-import com.focustrace.ui.statistics.StatisticsViewModel
-import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import org.junit.Assert.*
 import org.junit.Test
@@ -28,9 +23,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 class LearningGoalsTest {
-    @Test fun goalLoadingFailureCanBeRetriedWithoutLeavingThePage() = runBlocking {
-        val container = ApplicationProvider.getApplicationContext<FocusTraceApplication>().container
-        val previous = container.settingsRepository.settings.first()
+    @Test fun goalRepositoryReadFailureCanBeRetried() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), FocusTraceDatabase::class.java).build()
         val realDao = db.focusSessionDao()
         var fail = true
@@ -40,26 +33,18 @@ class LearningGoalsTest {
                 return realDao.observeGoalTotals(start, end, dayStart, dayEnd)
             }
         }
-        var vm: StatisticsViewModel? = null
-        var observer: Job? = null
         try {
-            container.settingsRepository.setLearningGoals(120, 600)
-            val viewModel = StatisticsViewModel(StatisticsRepository(dao), container.focusRepository,
-                TaskRepository(db.taskDao()), container.settingsRepository)
-            vm = viewModel
-            observer = launch { viewModel.learningGoals.collect { } }
-            withTimeout(3000) { viewModel.learningGoals.first { it is LoadState.Error } }
-            viewModel.retry()
-            val restored = withTimeout(3000) { viewModel.learningGoals.first { it is LoadState.Ready } } as LoadState.Ready
-            assertEquals(120, restored.value.daily.targetMinutes)
-            assertEquals(600, restored.value.weekly.targetMinutes)
-        } finally {
-            observer?.cancel()
-            vm?.viewModelScope?.cancel()
-            container.settingsRepository.update(previous)
-            db.close()
-        }
+            val repository = StatisticsRepository(dao)
+            val date = LocalDate.of(2024, 12, 31)
+            val zone = ZoneId.systemDefault()
+            // The statistics page no longer owns learning-goal state.
+            assertTrue(runCatching { repository.learningGoals(date, zone, 120, 600).first() }.isFailure)
+            val restored = repository.learningGoals(date, zone, 120, 600).first()
+            assertEquals(120, restored.daily.targetMinutes)
+            assertEquals(600, restored.weekly.targetMinutes)
+        } finally { db.close() }
     }
+
     @Test fun progressHandlesDisabledZeroExactAndExceededGoals() {
         val disabled = LearningGoalProgress(0, 3600)
         assertFalse(disabled.enabled)
@@ -117,9 +102,9 @@ class LearningGoalsTest {
             val edited = async(start = CoroutineStart.UNDISPATCHED) {
                 withTimeout(5000) { repository.learningGoals(date, zone, 60, 100).first { it.daily.focusSeconds == 2700L } }
             }
-            focus.saveManual(manual, date.toString(), "10:00", "10:30", null, "补录调整")
+            focus.saveManual(manual, date.toString(), "10:00", "10:30", null, "补录调整", allowOverlap = true)
             assertEquals(3300L, edited.await().weekly.focusSeconds)
-            focus.saveManual(manual, date.minusDays(1).toString(), "10:00", "10:30", null, "改到昨天")
+            focus.saveManual(manual, date.minusDays(1).toString(), "10:00", "10:30", null, "改到昨天", allowOverlap = true)
             assertEquals(900L, goals().daily.focusSeconds)
             assertEquals(3300L, goals().weekly.focusSeconds)
             val deleted = async(start = CoroutineStart.UNDISPATCHED) {

@@ -32,8 +32,11 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.retryWhen
 import com.focustrace.focus.MusicSource
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -46,19 +49,43 @@ class FocusTimerService : Service() {
     private var loop: Job? = null
     private var lastSession: FocusSessionEntity? = null
     private var lastNotificationKey: String? = null
+    private var observedSession: FocusSessionEntity? = null
+    private var observationReady = false
+    private var observationFailed = false
+    private var observationRevision = 0L
 
     override fun onCreate() {
         super.onCreate()
         createChannels()
-        startAsForeground(placeholderNotification())
-        loop = scope.launch { monitorTimer() }
+        try {
+            startAsForeground(placeholderNotification())
+        } catch (_: IllegalStateException) {
+            reportStartFailure()
+            stopSelf()
+            return
+        } catch (_: SecurityException) {
+            reportStartFailure()
+            stopSelf()
+            return
+        }
+        isReconciling = true
+        _startError.value = null
+        loop = scope.launch {
+            val observer = launch { observeSessions() }
+            try { monitorTimer() }
+            finally {
+                observer.cancel()
+                isReconciling = false
+            }
+        }
         scope.launch {
             combine(container.focusAudioPlayer.state, container.externalMusic.state) { local, external ->
                 if (external.source == MusicSource.LOCAL) Triple(local.track != null, local.playing, local.preparing)
                 else Triple(external.canToggle, external.playing, false)
             }
                 .distinctUntilChanged().collect {
-                    lastSession?.takeIf { session -> session.status in ACTIVE_STATUSES }?.let { session ->
+                    lastSession?.takeIf { session -> session.status in ACTIVE_STATUSES &&
+                        lastNotificationKey != RECOVERY_KEY }?.let { session ->
                         startAsForeground(ongoingNotification(session))
                         lastNotificationKey = null
                     }
@@ -71,14 +98,14 @@ class FocusTimerService : Service() {
             ACTION_PAUSE -> performAction {
                 container.lifecycle.awaitEvents()
                 container.pomodoro.pause()
-                refreshAndPublish(allowCompletion = false)
+                refreshAndPublish(allowCompletion = false, forceRefresh = true)
             }
             ACTION_RESUME -> performAction {
                 container.lifecycle.awaitEvents()
                 container.pomodoro.resume()
                 container.screenFocusMonitor.syncAfterResume()
                 container.lifecycle.awaitEvents()
-                refreshAndPublish(allowCompletion = false)
+                refreshAndPublish(allowCompletion = false, forceRefresh = true)
             }
             ACTION_FINISH -> performAction {
                 container.lifecycle.awaitEvents()
@@ -97,6 +124,7 @@ class FocusTimerService : Service() {
     override fun onDestroy() {
         loop?.cancel()
         scope.cancel()
+        isReconciling = false
         container.externalMusic.release()
         container.focusAudioPlayer.stop()
         super.onDestroy()
@@ -110,26 +138,95 @@ class FocusTimerService : Service() {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    refreshAndPublish(allowCompletion = false)
+                    refreshSafely(allowCompletion = false, forceRefresh = true)
                 }
             }
         }
     }
 
+    private suspend fun observeSessions() {
+        var retryDelay = 1_000L
+        container.database.focusSessionDao().observeLatest().distinctUntilChanged()
+            .retryWhen { cause, _ ->
+                if (cause is CancellationException) throw cause
+                observationReady = false
+                observationFailed = true
+                isReconciling = false
+                delay(retryDelay)
+                retryDelay = (retryDelay * 2).coerceAtMost(30_000L)
+                true
+            }.collect { session ->
+                observedSession = session
+                observationRevision++
+                observationReady = true
+                observationFailed = false
+                retryDelay = 1_000L
+            }
+    }
+
     private suspend fun monitorTimer() {
         while (currentCoroutineContext().isActive) {
-            val active = operationLock.withLock { refreshAndPublish(allowCompletion = true) }
+            val active = operationLock.withLock { refreshSafely(allowCompletion = true) }
             if (!active) break
             delay(1_000)
         }
     }
 
-    private suspend fun refreshAndPublish(allowCompletion: Boolean): Boolean {
+    // A pending lifecycle write is a recoverable state, not a reason for the
+    // notification monitor to die or allow an action to jump the queue.
+    private suspend fun refreshSafely(allowCompletion: Boolean, forceRefresh: Boolean = false): Boolean = try {
+        refreshAndPublish(allowCompletion, forceRefresh)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        showRecoveryNotification()
+    }
+
+    private fun showRecoveryNotification(): Boolean {
+        if (!observationReady) isReconciling = false
+        if (lastNotificationKey != RECOVERY_KEY) {
+            try {
+                startAsForeground(placeholderNotification(container.lifecycle.error.value ?: "计时暂时无法同步，正在重试。"))
+                lastNotificationKey = RECOVERY_KEY
+            } catch (_: IllegalStateException) {
+                isReconciling = false
+                reportStartFailure()
+                stopSelf()
+                return false
+            } catch (_: SecurityException) {
+                isReconciling = false
+                reportStartFailure()
+                stopSelf()
+                return false
+            }
+        }
+        return true
+    }
+
+    private suspend fun refreshAndPublish(allowCompletion: Boolean, forceRefresh: Boolean = false): Boolean {
         container.screenFocusMonitor.checkState()
         container.lifecycle.awaitEvents()
-        val beforeRefresh = container.database.focusSessionDao().latest()
-        val current = container.pomodoro.refresh()
-        val previous = lastSession ?: beforeRefresh
+        if (!observationReady && !forceRefresh) {
+            if (observationFailed) return showRecoveryNotification()
+            return true // Keep the placeholder while the first Room query is pending.
+        }
+        val observed = observedSession
+        val previous = lastSession ?: observed
+        // A Room emission replaces the persisted anchor. The one-second screen
+        // check does not query Room or open a transaction unless a transition
+        // could be due. Confirm terminal snapshots before stopping the service.
+        val current = if (forceRefresh || observed?.status !in ACTIVE_STATUSES ||
+            (observed != null && container.pomodoro.needsAdvance(observed))) {
+            val revision = observationRevision
+            container.pomodoro.refresh().also {
+                // An observation arriving during the DB operation is not overwritten.
+                if (observationRevision == revision) observedSession = it
+            }
+        } else observed
+        if (observationReady) {
+            isReconciling = true
+            _startError.value = null
+        }
         if (allowCompletion) notifyTransition(previous, current)
         lastSession = current
         val activeSession = current?.takeIf { it.status in ACTIVE_STATUSES }
@@ -234,10 +331,10 @@ class FocusTimerService : Service() {
         return builder.build()
     }
 
-    private fun placeholderNotification() = NotificationCompat.Builder(this, ONGOING_CHANNEL)
+    private fun placeholderNotification(message: String = "正在恢复专注计时…") = NotificationCompat.Builder(this, ONGOING_CHANNEL)
         .setSmallIcon(R.drawable.ic_notification_focus)
         .setContentTitle("FocusTrace")
-        .setContentText("正在恢复专注计时…")
+        .setContentText(message)
         .setContentIntent(openAppIntent())
         .setOngoing(true)
         .setSilent(true)
@@ -296,11 +393,26 @@ class FocusTimerService : Service() {
         private const val ACTION_RESUME = "com.focustrace.notification.RESUME"
         private const val ACTION_FINISH = "com.focustrace.notification.FINISH"
         private const val ACTION_AUDIO_TOGGLE = "com.focustrace.notification.AUDIO_TOGGLE"
+        private const val RECOVERY_KEY = "recovering"
         private val ACTIVE_STATUSES = listOf(1, 2, 3)
+        @Volatile internal var isReconciling = false
+            private set
+        private val _startError = MutableStateFlow<String?>(null)
+        internal val startError = _startError.asStateFlow()
+
+        private fun reportStartFailure() {
+            if (!isReconciling) _startError.value = "后台计时服务未能启动，请保持专注页面打开。"
+        }
 
         fun start(context: Context) {
-            ContextCompat.startForegroundService(context,
-                Intent(context, FocusTimerService::class.java).setAction(ACTION_SYNC))
+            try {
+                ContextCompat.startForegroundService(context,
+                    Intent(context, FocusTimerService::class.java).setAction(ACTION_SYNC))
+            } catch (_: IllegalStateException) {
+                reportStartFailure()
+            } catch (_: SecurityException) {
+                reportStartFailure()
+            }
         }
     }
 }

@@ -127,7 +127,7 @@ fun AppNavigation(container: AppContainer) {
                 }
                 composable(Tab.STATISTICS.route) {
                     AdaptivePageFrame { wide ->
-                        StatisticsScreen(viewModel(factory = viewModelFactory { initializer { StatisticsViewModel(container.statisticsRepository, container.focusRepository, container.taskRepository, container.settingsRepository, createSavedStateHandle()) } }), wide = wide) { id ->
+                        StatisticsScreen(viewModel(factory = viewModelFactory { initializer { StatisticsViewModel(container.statisticsRepository, container.focusRepository, container.taskRepository, createSavedStateHandle()) } }), wide = wide) { id ->
                             controller.navigate("report/$id") { launchSingleTop = true }
                         }
                     }

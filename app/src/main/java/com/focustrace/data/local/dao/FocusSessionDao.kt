@@ -45,6 +45,20 @@ interface FocusSessionDao {
     suspend fun taskTitle(id: Long): String?
     @Query("UPDATE focus_sessions SET startTime = :start, endTime = :end, focusSeconds = :seconds, elapsedMillis = :millis, taskId = :taskId, taskTitleSnapshot = :title, note = :note WHERE id = :id AND source = 'MANUAL' AND status = 4")
     suspend fun updateManual(id: Long, start: Long, end: Long, seconds: Long, millis: Long, taskId: Long?, title: String?, note: String?): Int
+    @Query("SELECT EXISTS(SELECT 1 FROM focus_sessions WHERE status IN (3, 4) AND endTime IS NOT NULL AND focusSeconds > " +
+        MIN_VALID_FOCUS_SECONDS + " AND startTime < :end AND endTime > :start AND (:excludeId IS NULL OR id != :excludeId))")
+    suspend fun hasFinishedOverlap(start: Long, end: Long, excludeId: Long?): Boolean
+
+    @Transaction
+    suspend fun saveManualChecked(id: Long?, value: FocusSessionEntity, allowOverlap: Boolean) {
+        val end = checkNotNull(value.endTime)
+        if (!allowOverlap && hasFinishedOverlap(value.startTime, end, id)) {
+            throw com.focustrace.focus.ManualRecordOverlapException()
+        }
+        if (id == null) insert(value)
+        else check(updateManual(id, value.startTime, end, value.focusSeconds, value.elapsedMillis,
+            value.taskId, value.taskTitleSnapshot, value.note) == 1) { "记录不存在或不是手动记录" }
+    }
     // Keep the recorded timer interval and distraction history intact.
     @Query("UPDATE focus_sessions SET focusSeconds = :seconds WHERE id = :id AND source = 'TIMER' AND status = 4 AND endTime IS NOT NULL")
     suspend fun updateTimerDuration(id: Long, seconds: Long): Int

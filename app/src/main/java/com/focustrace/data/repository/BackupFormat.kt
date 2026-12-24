@@ -146,10 +146,12 @@ internal object BackupFormat {
         }
         val categoryIds = data.categories.mapTo(HashSet()) { it.id }
         val taskIds = data.tasks.mapTo(HashSet()) { it.id }
-        val sessionIds = data.sessions.mapTo(HashSet()) { it.id }
+        val sessionIds = data.sessions.associateBy { it.id }
         require(data.tasks.all { it.categoryId == null || it.categoryId in categoryIds }) { "待办分类关联无效" }
         require(data.sessions.all { it.taskId == null || it.taskId in taskIds }) { "专注待办关联无效" }
-        require(data.distractions.all { it.sessionId in sessionIds && it.durationSeconds >= 0 && it.foregroundTime >= it.backgroundTime }) {
+        // The timer records monotonic durations even when the device wall clock goes backwards.
+        require(data.distractions.all { it.sessionId in sessionIds && it.durationSeconds >= 0 &&
+            (it.foregroundTime >= it.backgroundTime || sessionIds[it.sessionId]?.source == "TIMER") }) {
             "分心记录关联或时间无效"
         }
         require(data.tasks.all { TaskRepeat.valid(it.repeatType) &&
@@ -167,7 +169,7 @@ internal object BackupFormat {
         require(data.sessions.all { it.type in 0..1 && it.status !in 1..3 && it.status in 0..4 &&
             it.source in setOf("TIMER", "MANUAL") && it.focusSeconds >= 0 && it.plannedSeconds >= 0 &&
             it.distractionCount >= 0 && it.distractionSeconds >= 0 &&
-            (it.endTime == null || it.endTime >= it.startTime) }) { "备份含有进行中的专注或无效时间" }
+            (it.endTime == null || it.endTime >= it.startTime || it.source == "TIMER") }) { "备份含有进行中的专注或无效时间" }
         require(data.settings.pomodoroMinutes in 1..1440 && data.settings.breakMinutes in 1..1440 &&
             data.settings.distractionThreshold in 0..86400 &&
             data.settings.dailyGoalMinutes in 0..MAX_DAILY_GOAL_MINUTES &&

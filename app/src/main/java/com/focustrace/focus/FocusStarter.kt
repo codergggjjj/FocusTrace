@@ -1,6 +1,7 @@
 package com.focustrace.focus
 
 import com.focustrace.data.AppContainer
+import com.focustrace.lifecycle.FocusLifecyclePendingException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -12,7 +13,8 @@ internal class FocusStarter(private val container: AppContainer) {
     private val lock = Mutex()
 
     suspend fun open(taskId: Long?, returnAnyActive: Boolean) = lock.withLock {
-        container.lifecycle.awaitEvents()
+        try { container.lifecycle.awaitEvents() }
+        catch (e: FocusLifecyclePendingException) { throw FocusStartException(e.message.orEmpty()) }
         val engine = container.pomodoro
         val active = engine.refresh()
         if (active?.status in listOf(1, 2, 3)) {

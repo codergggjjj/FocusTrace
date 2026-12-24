@@ -58,6 +58,7 @@ fun TodoScreen(viewModel: TodoViewModel, wide: Boolean, onReport: (Long) -> Unit
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
+    val overlapWarning by viewModel.manualOverlap.collectAsStateWithLifecycle()
     val learningGoals by viewModel.learningGoals.collectAsStateWithLifecycle()
     var editingGoals by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -210,9 +211,11 @@ fun TodoScreen(viewModel: TodoViewModel, wide: Boolean, onReport: (Long) -> Unit
         recordTaskId?.let { taskId ->
             com.focustrace.ui.statistics.ManualRecordDialog(
                 record = null, tasks = LoadState.Ready(data.tasks), busy = busy, error = null,
-                defaultTaskId = taskId, onDismiss = { recordTaskId = null },
-                onSave = { date, start, end, selectedTask, note ->
-                    viewModel.addManual(date, start, end, selectedTask, note) { recordTaskId = null }
+                defaultTaskId = taskId, overlapWarning = overlapWarning,
+                onDismissOverlap = viewModel::clearManualOverlap,
+                onDismiss = { recordTaskId = null; viewModel.clearError() },
+                onSave = { date, start, end, selectedTask, note, allowOverlap ->
+                    viewModel.addManual(date, start, end, selectedTask, note, allowOverlap) { recordTaskId = null }
                 }, onDelete = {})
         }
         data.tasks.firstOrNull { it.id == deletingId }?.let { task ->

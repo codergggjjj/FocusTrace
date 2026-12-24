@@ -9,6 +9,10 @@ import com.focustrace.data.repository.StatisticsRepository
 import com.focustrace.statistics.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collect
+import androidx.lifecycle.viewModelScope
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -23,6 +27,66 @@ class StatisticsTest {
         return StatisticsRecord(FocusSessionEntity(id = id, type = 0, startTime = start,
             endTime = start + focus.coerceAtLeast(1) * 1000, plannedSeconds = 100, focusSeconds = focus, status = 4),
             if (duration == 0L) emptyList() else listOf(DistractionEventEntity(id, id, start + 10000, start + 10000 + duration * 1000, duration)))
+    }
+
+    @Test fun historyOrdersByOriginalStartTimeNotEndOrInsertionOrder() {
+        fun session(id: Long, day: LocalDate, hour: Int, seconds: Long): StatisticsRecord {
+            val start = day.atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
+            val source = row(id, seconds)
+            return source.copy(session = source.session.copy(startTime = start,
+                endTime = start + seconds * 1000, source = if (id == 9L) "MANUAL" else "TIMER"))
+        }
+        val inputs = listOf(
+            session(9, date, 8, 14400),         // inserted later; ends after the 10:00 record
+            session(2, date, 10, 1800),
+            session(7, date, 10, 3600),         // same start: deterministic ID tie break
+            session(3, date.minusDays(1), 23, 36000) // overlaps today, but started yesterday
+        )
+        StatisticsPeriod.entries.forEach { period ->
+            val summary = summarizeStatistics(inputs, statisticsRange(date, period, zone))
+            assertEquals(listOf(7L, 2L, 9L, 3L), summary.sessions.map { it.id })
+        }
+    }
+
+    @Test fun trendAverageUsesElapsedCalendarDaysOrMonths() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val today = LocalDate.of(2024, 6, 12)
+        val week = statisticsRange(today, StatisticsPeriod.WEEK, zone)
+        val year = statisticsRange(today, StatisticsPeriod.YEAR, zone)
+        assertEquals(3, elapsedStatisticsDays(week, today))
+        assertEquals(7, elapsedStatisticsDays(week, today.plusWeeks(1)))
+        assertEquals(6, elapsedStatisticsMonths(year, today))
+        assertEquals(12, elapsedStatisticsMonths(year, today.plusYears(1)))
+    }
+
+    @Test fun monthDashboardReusesItsOwnHeatmapQuery() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), FocusTraceDatabase::class.java).build()
+        val realDao = db.focusSessionDao()
+        val month = statisticsRange(LocalDate.now(), StatisticsPeriod.MONTH, ZoneId.systemDefault())
+        val count = java.util.concurrent.atomic.AtomicInteger()
+        val dao = object : com.focustrace.data.local.dao.FocusSessionDao by realDao {
+            override fun observeStatistics(start: Long, end: Long, title: String?): kotlinx.coroutines.flow.Flow<List<StatisticsRecord>> {
+                if (start == month.startMillis && end == month.endMillis) count.incrementAndGet()
+                return realDao.observeStatistics(start, end, title)
+            }
+        }
+        val vm = com.focustrace.ui.statistics.StatisticsViewModel(StatisticsRepository(dao),
+            com.focustrace.data.repository.FocusRepository(realDao, db.distractionDao()),
+            com.focustrace.data.repository.TaskRepository(db.taskDao()))
+        try {
+            val observer = launch { vm.heatmap.collect { } }
+            try {
+                kotlinx.coroutines.withTimeout(5000) { vm.heatmap.first { it is com.focustrace.ui.components.LoadState.Ready } }
+                assertEquals(1, count.get())
+                vm.choose(StatisticsPeriod.MONTH)
+                kotlinx.coroutines.withTimeout(5000) { vm.heatmap.first { it is com.focustrace.ui.components.LoadState.Loading } }
+                val result = kotlinx.coroutines.withTimeout(5000) { vm.uiState.first {
+                    it is com.focustrace.ui.components.LoadState.Ready && it.value.current.range == month
+                } } as com.focustrace.ui.components.LoadState.Ready
+                assertEquals(month, result.value.current.range)
+                assertEquals(2, count.get())
+            } finally { observer.cancel() }
+        } finally { vm.viewModelScope.cancel(); db.close() }
     }
 
     @Test fun hourlyChartSplitsTimerSessionByActualHourOverlap() {
