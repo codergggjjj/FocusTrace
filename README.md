@@ -2,7 +2,7 @@
 
 记录每一次专注，也看见每一次分心。
 
-[下载 FocusTrace v1.0.34 APK](https://github.com/codergggjjj/FocusTrace/releases/download/v1.0.34/FocusTrace-v1.0.34-performance.apk) · [发布范围与说明](docs/release-v1.0.34.md)
+[下载 FocusTrace v1.0.35 APK](https://github.com/codergggjjj/FocusTrace/releases/download/v1.0.35/FocusTrace-v1.0.35-performance.apk) · [发布范围与说明](docs/release-v1.0.35.md)
 
 此版本使用 debug 签名，面向 Android 8.0 及以上，按当前已实现功能发布。
 

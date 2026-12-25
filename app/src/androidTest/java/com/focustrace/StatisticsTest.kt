@@ -44,7 +44,7 @@ class StatisticsTest {
         )
         StatisticsPeriod.entries.forEach { period ->
             val summary = summarizeStatistics(inputs, statisticsRange(date, period, zone))
-            assertEquals(listOf(7L, 2L, 9L, 3L), summary.sessions.map { it.id })
+            assertEquals(listOf(3L, 9L, 2L, 7L), summary.sessions.map { it.id })
         }
     }
 

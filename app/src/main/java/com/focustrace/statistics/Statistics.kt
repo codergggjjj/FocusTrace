@@ -250,6 +250,6 @@ fun summarizeStatistics(records: List<StatisticsRecord>, range: StatisticsRange,
     }
         .sortedWith(compareByDescending<TaskFocusDistribution> { it.focusSeconds }.thenBy { it.title })
     return StatisticsSummary(range, totals(valid), days,
-        eligible.map { it.session }.sortedWith(compareByDescending<com.focustrace.data.local.entity.FocusSessionEntity> { it.startTime }.thenByDescending { it.id }),
+        eligible.map { it.session }.sortedWith(compareBy<com.focustrace.data.local.entity.FocusSessionEntity> { it.startTime }.thenBy { it.id }),
         hours, taskDistribution)
 }

@@ -44,7 +44,7 @@ internal fun StudyRecordsDialog(state: LoadState<StatisticsSummary>, onDismiss: 
             is LoadState.Ready -> {
                 val summary = state.value
                 val formatter = remember(summary.range.zone) { DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(summary.range.zone) }
-                Text("${summary.range.start} · ${summary.sessions.size} 条记录 · 按开始时间倒序", style = MaterialTheme.typography.bodySmall)
+                Text("${summary.range.start} · ${summary.sessions.size} 条记录 · 按开始时间升序", style = MaterialTheme.typography.bodySmall)
                 LazyColumn(Modifier.weight(1f).testTag("statistics-records"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (summary.sessions.isEmpty()) item { Text("暂无专注记录") }
                     items(summary.sessions, key = { it.id }, contentType = { "session" }) { session ->

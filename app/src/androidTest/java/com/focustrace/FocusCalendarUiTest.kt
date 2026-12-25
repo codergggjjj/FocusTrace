@@ -96,7 +96,7 @@ class FocusCalendarUiTest {
         compose.onNodeWithTag("timeline-session-1").performScrollTo().performClick()
         val later = compose.onNodeWithTag("timeline-session-1").getUnclippedBoundsInRoot()
         val earlier = compose.onNodeWithTag("timeline-session-3").getUnclippedBoundsInRoot()
-        assertTrue("时间轴必须按开始时间倒序", later.top < earlier.top)
+        assertTrue("时间轴必须按开始时间升序", earlier.top < later.top)
         compose.onNodeWithTag("timeline-session-3").performScrollTo().performClick()
         compose.onNodeWithTag("timeline-session-2").assertDoesNotExist()
         compose.runOnIdle {
