@@ -56,6 +56,7 @@ internal val ThemeMode.label: String
         ThemeMode.LIGHT -> "浅色"
         ThemeMode.DARK -> "深色"
         ThemeMode.WARM_JOURNAL -> "暖绿手账"
+        ThemeMode.SOFT_BLUE -> "柔雾蓝"
     }
 
 @Composable

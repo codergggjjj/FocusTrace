@@ -1,6 +1,7 @@
 package com.focustrace
 
 import com.focustrace.data.datastore.UserSettings
+import com.focustrace.data.datastore.ThemeMode
 import com.focustrace.data.local.entity.DistractionEventEntity
 import com.focustrace.data.local.entity.FocusSessionEntity
 import com.focustrace.data.local.entity.TaskEntity
@@ -41,6 +42,14 @@ class BackupFormatTest {
         assertEquals(600, restored.settings.weeklyGoalMinutes)
         assertNull(restored.settings.focusBackgroundCustomPath)
         assertEquals(12345, restored.createdAt)
+    }
+
+    @Test fun everyThemeIncludingSoftBlueRoundTripsInBackup() {
+        for (mode in ThemeMode.entries) {
+            val data = BackupData(1, emptyList(), emptyList(), emptyList(), emptyList(),
+                UserSettings(darkMode = mode), null)
+            assertEquals(mode, BackupFormat.decode(BackupFormat.encode(data), null).settings.darkMode)
+        }
     }
 
     @Test fun oldBackupsWithoutGoalsRestoreWithGoalsDisabled() {

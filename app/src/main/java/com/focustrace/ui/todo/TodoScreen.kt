@@ -40,6 +40,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.focustrace.data.local.entity.TaskEntity
 import com.focustrace.ui.components.*
 import com.focustrace.ui.theme.LocalWarmJournal
+import com.focustrace.ui.theme.LocalSoftBlue
 
 private val TodoPagePadding = 20.dp
 private val TodoCardSpacing = 10.dp
@@ -84,7 +85,11 @@ fun TodoScreen(viewModel: TodoViewModel, wide: Boolean, onReport: (Long) -> Unit
     val onEditTask = remember { { id: Long -> editingId = id; editorOpen = true } }
     val onToggleTask = remember(viewModel) { { task: TaskEntity -> viewModel.toggle(task) } }
     val onStartTask = remember(viewModel, onStarted) { { id: Long -> viewModel.start(id, onStarted) } }
-    val pageColor = if (warm) WarmTodoCanvas else MaterialTheme.colorScheme.background
+    val pageColor = when {
+        LocalSoftBlue.current -> Color.Transparent
+        warm -> WarmTodoCanvas
+        else -> MaterialTheme.colorScheme.background
+    }
     val onEditGoals: () -> Unit = {
         viewModel.clearError()
         editingGoals = true
@@ -92,6 +97,7 @@ fun TodoScreen(viewModel: TodoViewModel, wide: Boolean, onReport: (Long) -> Unit
 
     Row(Modifier.fillMaxSize().background(pageColor)) {
         Scaffold(modifier = Modifier.weight(1f), containerColor = pageColor,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             contentWindowInsets = WindowInsets(0, 0, 0, 0), floatingActionButton = {
             ExtendedFloatingActionButton(onClick = openNewTask, expanded = expandedFab,
                 containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,

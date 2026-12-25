@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.material.icons.outlined.ArrowDropDown
@@ -30,6 +31,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.focustrace.statistics.*
 import com.focustrace.ui.components.*
 import com.focustrace.ui.theme.LocalWarmJournal
+import com.focustrace.ui.theme.LocalSoftBlue
 import java.time.*
 
 @Composable
@@ -88,7 +90,11 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, wide: Boolean, onReport: (L
         confirmButton = { TextButton(onClick = { showRules = false }) { Text("知道了") } })
     LazyVerticalGrid(columns = GridCells.Fixed(if (wide) 2 else 1),
         modifier = Modifier.fillMaxSize()
-            .background(if (warm) colors.background else colors.secondaryContainer.copy(alpha = .42f))
+            .background(when {
+                LocalSoftBlue.current -> Color.Transparent
+                warm -> colors.background
+                else -> colors.secondaryContainer.copy(alpha = .42f)
+            })
             .testTag("statistics-list"), state = listState,
         contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {

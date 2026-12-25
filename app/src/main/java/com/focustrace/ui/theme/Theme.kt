@@ -6,6 +6,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -61,7 +62,32 @@ private val WarmJournalColors = lightColorScheme(
     error = Color(0xFFBA1A1A), onError = Color.White
 )
 
+private val SoftBlueColors = lightColorScheme(
+    primary = Color(0xFF2D6A94), onPrimary = Color.White,
+    primaryContainer = Color(0xFFDCEEF9), onPrimaryContainer = Color(0xFF244963),
+    secondary = Color(0xFF526D8D), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFE9F1FA), onSecondaryContainer = Color(0xFF2E4B6D),
+    tertiary = Color(0xFF68719A), onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFEBECF9), onTertiaryContainer = Color(0xFF414973),
+    background = Color(0xFFF9FBFD), onBackground = Color(0xFF263747),
+    surface = Color(0xFFFFFFFF), onSurface = Color(0xFF263747),
+    surfaceVariant = Color(0xFFE7EEF8), onSurfaceVariant = Color(0xFF536476),
+    surfaceTint = Color(0xFF2D6A94),
+    surfaceBright = Color(0xFFFFFFFF), surfaceDim = Color(0xFFDEE7F1),
+    surfaceContainerLowest = Color(0xFFFFFFFF), surfaceContainerLow = Color(0xFFF6F9FC),
+    surfaceContainer = Color(0xFFEDF3FA), surfaceContainerHigh = Color(0xFFE6EEF6),
+    surfaceContainerHighest = Color(0xFFDDE7F1),
+    outline = Color(0xFF73859A), outlineVariant = Color(0xFFDCE5EF),
+    inverseSurface = Color(0xFF2A3B4D), inverseOnSurface = Color(0xFFF0F5FA),
+    inversePrimary = Color(0xFFA6D3F1), error = Color(0xFFBA1A1A), onError = Color.White
+)
+
+internal val SoftBlueHeader = Color(0xFFD0E6F3)
+internal val SoftBlueBackdrop = Brush.verticalGradient(
+    0f to SoftBlueHeader, .32f to Color(0xFFF4F8FC), .67f to SoftBlueColors.background, 1f to SoftBlueColors.background
+)
 internal val LocalWarmJournal = staticCompositionLocalOf { false }
+internal val LocalSoftBlue = staticCompositionLocalOf { false }
 
 private val FocusTypography = Typography(
     displaySmall = TextStyle(fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 40.sp),
@@ -82,8 +108,10 @@ fun FocusTraceTheme(mode: ThemeMode = ThemeMode.SYSTEM, content: @Composable () 
         ThemeMode.LIGHT -> LightColors
         ThemeMode.DARK -> DarkColors
         ThemeMode.WARM_JOURNAL -> WarmJournalColors
+        ThemeMode.SOFT_BLUE -> SoftBlueColors
     }
-    CompositionLocalProvider(LocalWarmJournal provides (mode == ThemeMode.WARM_JOURNAL)) {
+    CompositionLocalProvider(LocalWarmJournal provides (mode == ThemeMode.WARM_JOURNAL),
+        LocalSoftBlue provides (mode == ThemeMode.SOFT_BLUE)) {
         MaterialTheme(colorScheme = colors, typography = FocusTypography,
             shapes = Shapes(small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(18.dp), large = RoundedCornerShape(20.dp), extraLarge = RoundedCornerShape(24.dp)),
             content = content)

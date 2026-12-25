@@ -1,4 +1,5 @@
 package com.focustrace.navigation
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
@@ -11,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.createSavedStateHandle
@@ -28,6 +30,8 @@ import com.focustrace.ui.settings.*
 import com.focustrace.ui.studyroom.StudyRoomScreen
 import com.focustrace.ui.studyroom.StudyRoomViewModel
 import com.focustrace.ui.theme.LocalWarmJournal
+import com.focustrace.ui.theme.LocalSoftBlue
+import com.focustrace.ui.theme.SoftBlueBackdrop
 
 private const val ROOM_FOCUS_ROUTE = "focus/from-room"
 private val CompactPageMaxWidth = 640.dp
@@ -51,7 +55,12 @@ fun AppNavigation(container: AppContainer) {
             container.studyRoom.consumeNotice(it)
         }
     }
-    Scaffold(snackbarHost = { SnackbarHost(snackbar) }, bottomBar = {
+    val softBlue = LocalSoftBlue.current
+    val colorScheme = MaterialTheme.colorScheme
+    Scaffold(modifier = if (softBlue) Modifier.background(SoftBlueBackdrop) else Modifier,
+        containerColor = if (softBlue) Color.Transparent else colorScheme.background,
+        contentColor = colorScheme.onBackground,
+        snackbarHost = { SnackbarHost(snackbar) }, bottomBar = {
         if (entry?.destination?.route !in listOf("report/{sessionId}", "focus", ROOM_FOCUS_ROUTE, "task-study/{taskId}")) NavigationBar(
             containerColor = if (LocalWarmJournal.current) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surface,
             tonalElevation = 0.dp
