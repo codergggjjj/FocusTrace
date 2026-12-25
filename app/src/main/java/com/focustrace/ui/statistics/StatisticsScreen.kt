@@ -170,27 +170,20 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, wide: Boolean, onReport: (L
                 item(key = "rhythm", contentType = "rhythm", span = { GridItemSpan(maxLineSpan) }) {
                     FocusRhythm(value.value.current)
                 }
-                item(key = "heatmap", contentType = "heatmap", span = { GridItemSpan(maxLineSpan) }) {
+                item(key = "heatmap", contentType = "calendar-timeline", span = { GridItemSpan(maxLineSpan) }) {
                     val calendar = if (selection.period == StatisticsPeriod.MONTH) {
                         if (value.value.current.range == selection.range) LoadState.Ready(value.value.current)
                         else LoadState.Loading
                     } else heatmap
-                    when (calendar) {
-                        is LoadState.Ready -> FocusHeatmap(
-                            summary = calendar.value,
-                            selectedDate = selection.range.start.takeIf { selection.period == StatisticsPeriod.DAY },
-                            wide = wide,
-                            onSelectDay = viewModel::viewDay)
-                        is LoadState.Error -> TextButton(onClick = viewModel::retry) { Text("热力图加载失败，点击重试") }
-                        LoadState.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                    }
-                }
-                item(key = "records", contentType = "records") {
-                    RecentRecordsSection(value.value.current,
+                    FocusCalendarTimeline(
+                        calendar = calendar, summary = value.value.current,
+                        selectedDate = selection.range.start.takeIf { selection.period == StatisticsPeriod.DAY },
+                        wide = wide, onSelectDay = viewModel::viewDay, onRetry = viewModel::retry,
                         onAdd = { editingId = null; viewModel.clearEditError(); editorOpen = true },
                         onAll = { showRecords = true },
                         onEdit = { editingId = it; viewModel.clearEditError(); editorOpen = true },
-                        onReport = onReport)
+                        onReport = onReport
+                    )
                 }
                 item(key = "current", contentType = "current", span = { GridItemSpan(maxLineSpan) }) {
                     TextButton(onClick = viewModel::current, modifier = Modifier.fillMaxWidth()) { Text("回到当前${selection.period.unit}") }

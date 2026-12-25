@@ -21,8 +21,8 @@ class FocusDurationEditTest {
             taskTitleSnapshot = "时长修改验证")) }
         try {
             compose.onNodeWithText("统计", useUnmergedTree = true).performClick()
-            compose.onNodeWithTag("statistics-list").performScrollToNode(hasText("查看全部"))
-            compose.onNodeWithText("查看全部").performClick()
+            compose.onNodeWithTag("statistics-list").performScrollToNode(hasTestTag("timeline-all"))
+            compose.onNodeWithTag("timeline-all").performClick()
             compose.onNodeWithTag("statistics-records").performScrollToNode(hasTestTag("study-session-$id"))
             compose.onNodeWithTag("study-session-$id").performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithTag("report-list").fetchSemanticsNodes().isNotEmpty() }

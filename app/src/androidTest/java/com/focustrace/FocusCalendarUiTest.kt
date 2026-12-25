@@ -4,6 +4,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -14,6 +17,9 @@ import com.focustrace.data.local.entity.FocusSessionEntity
 import com.focustrace.data.local.entity.StatisticsRecord
 import com.focustrace.statistics.*
 import com.focustrace.ui.statistics.FocusHeatmap
+import com.focustrace.ui.statistics.FocusCalendarTimeline
+import com.focustrace.ui.components.LoadState
+import org.junit.Assert.assertEquals
 import com.focustrace.ui.theme.FocusTraceTheme
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -39,6 +45,9 @@ class FocusCalendarUiTest {
         for (theme in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
             compose.runOnIdle { mode = theme }
             compose.onNodeWithTag("heat-day-$date").performClick().assertIsSelected()
+            compose.onNodeWithText("少").assertDoesNotExist()
+            compose.onNodeWithText("多").assertDoesNotExist()
+            compose.onNodeWithText("点击日期切换到当天统计").assertDoesNotExist()
             val hours = compose.onNodeWithText("1.5h", useUnmergedTree = true).getUnclippedBoundsInRoot()
             val day = compose.onNodeWithText("12", useUnmergedTree = true).getUnclippedBoundsInRoot()
             assertTrue("日期应在小时数下方", day.top > hours.bottom)
@@ -47,5 +56,57 @@ class FocusCalendarUiTest {
                 compose.onRoot().captureToImage().asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
             }
         }
+    }
+
+    @Test fun calendarAndTimelineShareCardAndFollowSelectedDay() {
+        val date = LocalDate.of(2024, 6, 12)
+        val zone = ZoneId.systemDefault()
+        fun record(id: Long, day: LocalDate, hour: Int, source: String): StatisticsRecord {
+            val start = day.atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
+            return StatisticsRecord(FocusSessionEntity(id = id, type = 1, startTime = start,
+                endTime = start + 3600000, plannedSeconds = 0, focusSeconds = 3600,
+                status = 4, source = source, taskTitleSnapshot = "记录$id"), emptyList())
+        }
+        val records = listOf(record(3, date, 8, "TIMER"), record(1, date, 12, "MANUAL"),
+            record(2, date.plusDays(1), 9, "TIMER"))
+        val month = summarizeStatistics(records, statisticsRange(date, StatisticsPeriod.MONTH, zone))
+        var selected by mutableStateOf(date)
+        var mode by mutableStateOf(ThemeMode.LIGHT)
+        var added = 0
+        var opened = 0
+        var edited: Long? = null
+        var reported: Long? = null
+        compose.setContent { FocusTraceTheme(mode) {
+            Column(Modifier.width(328.dp).verticalScroll(rememberScrollState())) {
+                FocusCalendarTimeline(LoadState.Ready(month),
+                    summarizeStatistics(records, statisticsRange(selected, StatisticsPeriod.DAY, zone)),
+                    selected, false, onSelectDay = { selected = it }, onRetry = {},
+                    onAdd = { added++ }, onAll = { opened++ }, onEdit = { edited = it }, onReport = { reported = it })
+            }
+        } }
+        val card = hasTestTag("calendar-timeline")
+        compose.onNode(hasTestTag("focus-heatmap") and hasAnyAncestor(card)).assertExists()
+        compose.onNode(hasTestTag("focus-timeline") and hasAnyAncestor(card)).assertExists()
+        compose.onNodeWithText("专注记录").assertDoesNotExist()
+        val divider = compose.onNodeWithTag("calendar-divider").getUnclippedBoundsInRoot()
+        val track = compose.onNodeWithTag("focus-timeline").getUnclippedBoundsInRoot()
+        assertTrue("时间轴必须从日历底部横线直接引出", kotlin.math.abs((track.top - divider.bottom).value) <= 1f)
+        compose.onNodeWithTag("timeline-add").performScrollTo().assertHasClickAction().performClick()
+        compose.onNodeWithTag("timeline-all").performScrollTo().assertHasClickAction().performClick()
+        compose.onNodeWithTag("timeline-session-1").performScrollTo().performClick()
+        val later = compose.onNodeWithTag("timeline-session-1").getUnclippedBoundsInRoot()
+        val earlier = compose.onNodeWithTag("timeline-session-3").getUnclippedBoundsInRoot()
+        assertTrue("时间轴必须按开始时间倒序", later.top < earlier.top)
+        compose.onNodeWithTag("timeline-session-3").performScrollTo().performClick()
+        compose.onNodeWithTag("timeline-session-2").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(1, added); assertEquals(1, opened)
+            assertEquals(1L, edited); assertEquals(3L, reported)
+            mode = ThemeMode.DARK
+        }
+        compose.onNodeWithTag("heat-day-${date.plusDays(1)}").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithTag("timeline-session-1").assertDoesNotExist()
+        compose.onNodeWithTag("timeline-session-3").assertDoesNotExist()
+        compose.onNodeWithTag("timeline-session-2").performScrollTo().assertIsDisplayed()
     }
 }

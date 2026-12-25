@@ -27,8 +27,8 @@ class FoundationTest {
         val day = compose.onNodeWithTag("statistics-range").fetchSemanticsNode()
             .config[androidx.compose.ui.semantics.SemanticsProperties.Text].single().text
         assertNotEquals(java.time.LocalDate.now().toString(), day)
-        compose.onNodeWithTag("statistics-list").performScrollToNode(hasText("手动补录"))
-        compose.onNodeWithText("手动补录").performClick()
+        compose.onNodeWithTag("statistics-list").performScrollToNode(hasTestTag("timeline-add"))
+        compose.onNodeWithTag("timeline-add").performClick()
         compose.onNodeWithText("日期 · $day").assertExists()
     }
 
