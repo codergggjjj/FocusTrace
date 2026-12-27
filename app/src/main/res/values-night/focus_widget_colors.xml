@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="focus_widget_surface">#202D3B</color>
+    <color name="focus_widget_text">#E6F0FA</color>
+    <color name="focus_widget_secondary">#BACADC</color>
+    <color name="focus_widget_accent">#A7CEF4</color>
+    <color name="focus_widget_track">#415467</color>
+</resources>

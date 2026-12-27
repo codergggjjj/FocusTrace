@@ -10,22 +10,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.focustrace.ui.theme.LocalWarmJournal
+import com.focustrace.ui.theme.LocalTraceLayout
 
 @Composable
-fun PageHeader(title: String, subtitle: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineLarge)
-        Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
-@Composable
-fun BasePage(title: String, subtitle: String, content: @Composable ColumnScope.() -> Unit) {
+fun BasePage(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp)) {
-        PageHeader(title, subtitle)
+        Text(title, Modifier.testTag("page-title"), style = MaterialTheme.typography.headlineLarge)
         content()
     }
 }
@@ -40,15 +34,16 @@ fun TraceCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.()
 }
 
 @Composable
-internal fun journalBorder(): BorderStroke? = if (LocalWarmJournal.current)
+internal fun journalBorder(): BorderStroke? = if (LocalWarmJournal.current || LocalTraceLayout.current.surfaceBorder)
     BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null
 
 @Composable
 internal fun journalElevation() = if (LocalWarmJournal.current) 2.dp else 0.dp
 
 @Composable
-internal fun TraceSurface(modifier: Modifier = Modifier, shape: Shape = MaterialTheme.shapes.large, content: @Composable () -> Unit) {
-    Surface(modifier.fillMaxWidth(), shape = shape, color = MaterialTheme.colorScheme.surface,
+internal fun TraceSurface(modifier: Modifier = Modifier, shape: Shape = MaterialTheme.shapes.large,
+    containerColor: Color = MaterialTheme.colorScheme.surface, content: @Composable () -> Unit) {
+    Surface(modifier.fillMaxWidth(), shape = shape, color = containerColor,
         border = journalBorder(), shadowElevation = journalElevation(), content = content)
 }
 

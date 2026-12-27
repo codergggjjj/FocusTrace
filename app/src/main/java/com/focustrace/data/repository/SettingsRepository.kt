@@ -8,6 +8,7 @@ import com.focustrace.statistics.StatisticsPeriod
 import java.time.LocalDate
 class SettingsRepository(private val store: SettingsDataStore, private val images: FocusBackgroundImageStore) {
     val settings = store.settings
+    internal val widgetDailyGoal = store.widgetDailyGoal
     internal val phoneStudySession = store.phoneStudySession
     internal suspend fun setPhoneStudy(sessionKey: String, enabled: Boolean) = store.setPhoneStudy(sessionKey, enabled)
     suspend fun setTheme(mode: ThemeMode) = store.setTheme(mode)
@@ -15,6 +16,10 @@ class SettingsRepository(private val store: SettingsDataStore, private val image
     suspend fun setLearningGoals(daily: Int, weekly: Int) = store.setLearningGoals(daily, weekly)
     internal suspend fun claimGoalCelebration(period: StatisticsPeriod, start: LocalDate, targetMinutes: Int) =
         store.claimGoalCelebration(period, start, targetMinutes)
+    suspend fun updateTimerDefaults(pomodoro: Int, rest: Int, threshold: Int,
+        autoBreak: Boolean, autoFocus: Boolean, sound: Boolean) =
+        store.updateTimerDefaults(pomodoro, rest, threshold, autoBreak, autoFocus, sound)
+
     suspend fun update(settings: UserSettings) {
         val previous = store.settings.first().focusBackgroundCustomPath
         store.update(settings)

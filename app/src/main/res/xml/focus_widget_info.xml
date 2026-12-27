@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:initialLayout="@layout/focus_widget"
+    android:previewLayout="@layout/focus_widget"
+    android:minWidth="140dp" android:minHeight="130dp"
+    android:minResizeWidth="120dp" android:minResizeHeight="130dp"
+    android:targetCellWidth="3" android:targetCellHeight="2"
+    android:resizeMode="horizontal"
+    android:updatePeriodMillis="3600000"
+    android:widgetCategory="home_screen" />

@@ -97,7 +97,7 @@ class LearningGoalsUiTest {
             val before = progressText()
             compose.onNodeWithText("统计").performClick()
             compose.onNodeWithTag("statistics-list").performScrollToIndex(0)
-            compose.onNodeWithText("月").performClick()
+            compose.onNodeWithTag("statistics-period-MONTH").performClick()
             compose.onNodeWithContentDescription("上一月").performClick()
             openHomeGoals()
             compose.onNodeWithTag("home-daily-progress").assertTextEquals(before)

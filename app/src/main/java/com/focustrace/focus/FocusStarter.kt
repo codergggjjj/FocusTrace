@@ -19,7 +19,9 @@ internal class FocusStarter(private val container: AppContainer) {
         val active = engine.refresh()
         if (active?.status in listOf(1, 2, 3)) {
             if (!returnAnyActive && active?.taskId != taskId) {
-                throw FocusStartException("已有其他计时，请点击「返回计时」处理当前专注或休息。")
+                val sameGroup = taskId != null && active?.taskGroupId != null &&
+                    container.database.taskDao().getTask(taskId)?.taskGroupId == active.taskGroupId
+                if (!sameGroup) throw FocusStartException("已有其他计时，请点击「返回计时」处理当前专注或休息。")
             }
             return@withLock
         }

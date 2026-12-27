@@ -23,7 +23,7 @@ internal data class BackupData(
 )
 
 internal object BackupFormat {
-    const val VERSION = 1
+    const val VERSION = 2
     const val MANIFEST = "backup.json"
     const val IMAGE = "focus_background.jpg"
 
@@ -44,6 +44,7 @@ internal object BackupFormat {
             put("timerType", value.timerType)
             put("sortOrder", value.sortOrder)
             put("studyGoalMinutes", value.studyGoalMinutes)
+            put("taskGroupId", value.taskGroupId); put("archived", value.archived)
             put("repeatLastDate", value.repeatLastDate); put("repeatParentId", value.repeatParentId); put("repeatDate", value.repeatDate)
         }) } })
         put("sessions", JSONArray().apply { data.sessions.forEach { value -> put(JSONObject().apply {
@@ -59,7 +60,7 @@ internal object BackupFormat {
             put("backgroundBoot", value.backgroundBoot)
             put("backgroundThresholdMillis", value.backgroundThresholdMillis)
             put("taskTitleSnapshot", value.taskTitleSnapshot)
-            put("source", value.source); put("note", value.note)
+            put("source", value.source); put("note", value.note); put("taskGroupId", value.taskGroupId)
         }) } })
         put("distractions", JSONArray().apply { data.distractions.forEach { value -> put(JSONObject().apply {
             put("id", value.id); put("sessionId", value.sessionId)
@@ -82,7 +83,8 @@ internal object BackupFormat {
 
     fun decode(json: String, image: ByteArray?): BackupData {
         val root = JSONObject(json)
-        require(root.getString("format") == "FocusTrace" && root.getInt("version") == VERSION) {
+        val version = root.getInt("version")
+        require(root.getString("format") == "FocusTrace" && version in 1..VERSION) {
             "不支持的备份格式或版本"
         }
         require(root.getBoolean("hasCustomBackground") == (image != null)) { "备份图片缺失或不匹配" }
@@ -99,7 +101,8 @@ internal object BackupFormat {
             repeatDate = value.nullableString("repeatDate"), sortOrder = value.optLong("sortOrder", 0L),
             studyGoalMinutes = if (value.has("studyGoalMinutes")) {
                 requireNotNull(value.get("studyGoalMinutes").toString().toIntOrNull()?.takeIf { it >= 0 }) { "待办累计学习目标无效" }
-            } else 0) }
+            } else 0, taskGroupId = value.nullableString("taskGroupId"), archived = if (version == 1) value.optBoolean("archived", false) else
+                (value.opt("archived") as? Boolean ?: throw IllegalArgumentException("待办归档状态无效"))) }
         val sessions = root.getJSONArray("sessions").read { value -> FocusSessionEntity(
             id = value.getLong("id"), taskId = value.nullableLong("taskId"), type = value.getInt("type"),
             startTime = value.getLong("startTime"), endTime = value.nullableLong("endTime"),
@@ -113,7 +116,7 @@ internal object BackupFormat {
             backgroundElapsed = value.getLong("backgroundElapsed"), backgroundBoot = value.getInt("backgroundBoot"),
             backgroundThresholdMillis = value.getLong("backgroundThresholdMillis"),
             taskTitleSnapshot = value.nullableString("taskTitleSnapshot"),
-            source = value.getString("source"), note = value.nullableString("note")) }
+            source = value.getString("source"), note = value.nullableString("note"), taskGroupId = value.nullableString("taskGroupId")) }
         val distractions = root.getJSONArray("distractions").read { value -> DistractionEventEntity(
             id = value.getLong("id"), sessionId = value.getLong("sessionId"),
             backgroundTime = value.getLong("backgroundTime"), foregroundTime = value.getLong("foregroundTime"),
@@ -134,7 +137,12 @@ internal object BackupFormat {
             focusBackgroundCustomPath = null,
             dailyGoalMinutes = if (prefs.has("dailyGoalMinutes")) prefs.getInt("dailyGoalMinutes") else 0,
             weeklyGoalMinutes = if (prefs.has("weeklyGoalMinutes")) prefs.getInt("weeklyGoalMinutes") else 0)
-        return BackupData(root.getLong("createdAt"), categories, tasks, sessions, distractions, settings, image)
+        val data = BackupData(root.getLong("createdAt"), categories, tasks, sessions, distractions, settings, image)
+        validate(data)
+        if (version == VERSION) return data
+        val groups = TaskIdentity.legacyGroups(tasks.map { TaskIdentity.LegacyTask(it.id, it.title, it.repeatParentId) })
+        return data.copy(tasks = tasks.map { it.copy(taskGroupId = groups.byId.getValue(it.id)) },
+            sessions = sessions.map { it.copy(taskGroupId = groups.session(it.taskId, it.taskTitleSnapshot)) })
             .also(::validate)
     }
 
@@ -146,9 +154,16 @@ internal object BackupFormat {
         }
         val categoryIds = data.categories.mapTo(HashSet()) { it.id }
         val taskIds = data.tasks.mapTo(HashSet()) { it.id }
+        val tasksById = data.tasks.associateBy { it.id }
         val sessionIds = data.sessions.associateBy { it.id }
         require(data.tasks.all { it.categoryId == null || it.categoryId in categoryIds }) { "待办分类关联无效" }
         require(data.sessions.all { it.taskId == null || it.taskId in taskIds }) { "专注待办关联无效" }
+        require(data.tasks.all { it.taskGroupId == null || it.taskGroupId.isNotBlank() } &&
+            data.sessions.all { session ->
+                val taskGroup = session.taskId?.let { tasksById[it]?.taskGroupId }
+                (session.taskGroupId == null || session.taskGroupId.isNotBlank()) &&
+                    (taskGroup == null || session.taskGroupId == null || session.taskGroupId == taskGroup)
+            }) { "任务统计关联无效" }
         // The timer records monotonic durations even when the device wall clock goes backwards.
         require(data.distractions.all { it.sessionId in sessionIds && it.durationSeconds >= 0 &&
             (it.foregroundTime >= it.backgroundTime || sessionIds[it.sessionId]?.source == "TIMER") }) {
@@ -169,6 +184,7 @@ internal object BackupFormat {
         require(data.sessions.all { it.type in 0..1 && it.status !in 1..3 && it.status in 0..4 &&
             it.source in setOf("TIMER", "MANUAL") && it.focusSeconds >= 0 && it.plannedSeconds >= 0 &&
             it.distractionCount >= 0 && it.distractionSeconds >= 0 &&
+            (it.status != 4 || it.endTime != null) &&
             (it.endTime == null || it.endTime >= it.startTime || it.source == "TIMER") }) { "备份含有进行中的专注或无效时间" }
         require(data.settings.pomodoroMinutes in 1..1440 && data.settings.breakMinutes in 1..1440 &&
             data.settings.distractionThreshold in 0..86400 &&

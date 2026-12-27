@@ -57,11 +57,14 @@ data class StatisticsTotals(val focusSeconds: Long, val sessions: Int, val pomod
     val distractions: Int, val distractionSeconds: Long, val focusPercent: Int?,
     val averageDistractionSeconds: Long?, val averageFirstDistractionSeconds: Long?)
 data class DailyStatistics(val date: LocalDate, val totals: StatisticsTotals)
-data class TaskFocusDistribution(val taskId: Long?, val title: String, val focusSeconds: Long, val sessions: Int)
+data class TaskFocusDistribution(val taskId: Long?, val title: String, val focusSeconds: Long, val sessions: Int,
+    val activeDays: Int = 0, val statisticsKey: String? = null)
 data class StatisticsSummary(val range: StatisticsRange, val totals: StatisticsTotals,
     val days: List<DailyStatistics>, val sessions: List<com.focustrace.data.local.entity.FocusSessionEntity>,
-    val hours: List<StatisticsTotals> = emptyList(), val taskDistribution: List<TaskFocusDistribution> = emptyList())
-data class StatisticsDashboard(val current: StatisticsSummary, val previousFocusSeconds: Long)
+    val hours: List<StatisticsTotals> = emptyList(), val taskDistribution: List<TaskFocusDistribution> = emptyList(),
+    val recordTitles: Map<Long, String> = emptyMap())
+data class StatisticsDashboard(val current: StatisticsSummary, val previousFocusSeconds: Long,
+    val insights: FocusInsights = focusInsights(current))
 
 data class HabitStatistics(val currentStreak: Int, val longestStreak: Int, val focusedDaysInMonth: Int, val monthDaysSoFar: Int)
 
@@ -75,6 +78,12 @@ internal fun FocusSessionEntity.focusSecondsBetween(from: Long, until: Long): Lo
         else -> (focusSeconds.toDouble() * (at - startTime) / (end - startTime)).toLong()
     }
     return cumulative(until) - cumulative(from)
+}
+
+/** The canonical title key deliberately distinguishes a real task named 自由专注 from unassigned focus. */
+internal fun statisticsTaskKey(session: FocusSessionEntity, canonicalTitle: String?): String? {
+    val title = (canonicalTitle ?: session.taskTitleSnapshot)?.let(com.focustrace.data.repository.TaskIdentity::key)
+    return if (session.taskId == null && session.taskGroupId == null && title in listOf(null, "自由专注")) null else title
 }
 
 private fun StatisticsRecord.clipped(from: Long, until: Long): StatisticsRecord? {
@@ -122,7 +131,15 @@ private fun hourlyFocusSeconds(records: List<StatisticsRecord>, zone: ZoneId): L
         val session = row.session
         val endMillis = session.endTime ?: return@forEach
         val focusSeconds = session.focusSeconds.coerceAtLeast(0)
-        if (focusSeconds == 0L || endMillis <= session.startTime) return@forEach
+        if (focusSeconds == 0L) return@forEach
+        // Recovery can preserve monotonic elapsed time even when wall time moved backwards.
+        // With no reliable wall interval, credit its recorded start hour, matching the
+        // same fallback already used by focusSecondsBetween and daily allocation.
+        if (endMillis <= session.startTime) {
+            val hour = Instant.ofEpochMilli(session.startTime).atZone(zone).hour
+            result[hour] += focusSeconds
+            return@forEach
+        }
 
         val overlapMillis = LongArray(24)
         var cursor = Instant.ofEpochMilli(session.startTime)
@@ -207,13 +224,23 @@ fun summarizeStatistics(records: List<StatisticsRecord>, range: StatisticsRange,
         it.session.status in 3..4 && isValidFocusSession(it.session) && it.session.startTime < endMillis &&
         it.session.focusSecondsBetween(startMillis, endMillis) > 0 }
     val valid = eligible.mapNotNull { it.clipped(startMillis, endMillis) }
-    fun totals(rows: List<StatisticsRecord>): StatisticsTotals {
+    // A clipped row no longer contains the original start or departures before its boundary.
+    // First-distraction latency is a property of the whole round, attributed only where that
+    // actual first departure belongs; a later departure never becomes a new "first".
+    val originalFirst = eligible.mapNotNull { row ->
+        row.events.minByOrNull { it.id }?.let { row.session.id to (it to row.session.startTime) }
+    }.toMap()
+    fun totals(rows: List<StatisticsRecord>, from: Long = startMillis, until: Long = endMillis): StatisticsTotals {
         val focus = rows.sumOf { it.session.focusSeconds.coerceAtLeast(0) }
         val events = rows.flatMap { it.events }
         val distraction = events.sumOf { it.durationSeconds.coerceAtLeast(0) }
-        val firstTimes = rows.mapNotNull { row -> row.events.minByOrNull { it.id }?.let { event ->
-            (event.backgroundTime - row.session.startTime).takeIf { it >= 0 }?.div(1000)
-        } }
+        val firstTimes = rows.mapNotNull { row ->
+            val (first, originalStart) = originalFirst[row.session.id] ?: return@mapNotNull null
+            if (first.backgroundTime >= from && first.backgroundTime < until &&
+                row.events.any { it.id == first.id }) {
+                (first.backgroundTime - originalStart).takeIf { it >= 0 }?.div(1000)
+            } else null
+        }
         val denominator = focus.toDouble() + distraction.toDouble()
         return StatisticsTotals(focus, rows.size,
             rows.count { it.session.type == 0 && it.session.plannedSeconds > 0 && it.session.focusSeconds >= it.session.plannedSeconds },
@@ -228,7 +255,11 @@ fun summarizeStatistics(records: List<StatisticsRecord>, range: StatisticsRange,
         }
     }
     val days = generateSequence(range.start) { it.plusDays(1) }.takeWhile { it < range.endExclusive }
-        .map { DailyStatistics(it, totals(byDay[it].orEmpty())) }.toList()
+        .map { day ->
+            val from = day.atStartOfDay(range.zone).toInstant().toEpochMilli()
+            val until = day.plusDays(1).atStartOfDay(range.zone).toInstant().toEpochMilli()
+            DailyStatistics(day, totals(byDay[day].orEmpty(), from, until))
+        }.toList()
     val byStartHour = valid.groupBy { Instant.ofEpochMilli(it.session.startTime).atZone(range.zone).hour }
     val focusByHour = hourlyFocusSeconds(byDay.values.flatten(), range.zone)
     val hours = (0..23).map { hour ->
@@ -240,16 +271,21 @@ fun summarizeStatistics(records: List<StatisticsRecord>, range: StatisticsRange,
             focusPercent = if (denominator == 0.0) null else (100 * focus / denominator).roundToInt()
         )
     }
-    val taskDistribution = valid.groupBy {
-        (it.statisticsTitle ?: it.session.taskTitleSnapshot)?.trim()
-    }.map { (title, rows) ->
+    // Use the same canonical title key for both time and covered dates. DAO resolves stable
+    // task-group names before aggregation; multiple same-name records on one day count once.
+    fun taskKey(row: StatisticsRecord): String? = statisticsTaskKey(row.session, row.statisticsTitle)
+    val taskDays = byDay.values.asSequence()
+        .flatMap { rows -> rows.asSequence().map(::taskKey).distinct() }
+        .groupingBy { it }.eachCount()
+    val taskDistribution = valid.groupBy(::taskKey).map { (key, rows) ->
+        val title = key?.let { (rows.first().statisticsTitle ?: rows.first().session.taskTitleSnapshot)?.trim() }
         val firstId = rows.first().session.taskId
         val singleId = firstId?.takeIf { id -> rows.all { it.session.taskId == id } }
         TaskFocusDistribution(singleId, title ?: "自由专注",
-            rows.sumOf { it.session.focusSeconds }, rows.size)
+            rows.sumOf { it.session.focusSeconds }, rows.size, taskDays[key] ?: 0, key)
     }
         .sortedWith(compareByDescending<TaskFocusDistribution> { it.focusSeconds }.thenBy { it.title })
     return StatisticsSummary(range, totals(valid), days,
         eligible.map { it.session }.sortedWith(compareBy<com.focustrace.data.local.entity.FocusSessionEntity> { it.startTime }.thenBy { it.id }),
-        hours, taskDistribution)
+        hours, taskDistribution, eligible.mapNotNull { row -> row.statisticsTitle?.let { row.session.id to it } }.toMap())
 }

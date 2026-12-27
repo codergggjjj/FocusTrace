@@ -1,6 +1,10 @@
 package com.focustrace.ui.statistics
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,7 +36,9 @@ import androidx.compose.ui.unit.sp
 import com.focustrace.focus.formatDuration
 import com.focustrace.statistics.*
 import com.focustrace.ui.components.TraceSurface
+import com.focustrace.ui.components.compactFocusDuration
 import com.focustrace.ui.components.highlightMetricDigits
+import com.focustrace.ui.theme.LocalTraceLayout
 import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
@@ -45,22 +51,25 @@ internal fun compactDuration(seconds: Long): String = when {
     else -> "0 分钟"
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun StudyOverview(current: StatisticsSummary, previousFocusSeconds: Long,
-    onRecords: () -> Unit, onDetails: () -> Unit, period: StatisticsPeriod? = null) {
+    onRecords: () -> Unit, onDetails: () -> Unit, period: StatisticsPeriod? = null, insights: FocusInsights? = null) {
     val totals = current.totals
+    val analysis = insights ?: remember(current) { focusInsights(current) }
     val comparison = remember(totals.focusSeconds, previousFocusSeconds) {
         when {
             totals.focusSeconds == 0L && previousFocusSeconds == 0L -> "本期还没有专注记录"
             previousFocusSeconds == 0L -> "上期暂无记录"
             else -> {
                 val change = ((totals.focusSeconds - previousFocusSeconds) * 100.0 / previousFocusSeconds).roundToInt()
-                "较上期 ${if (change >= 0) "+" else ""}$change%"
+                "较上期总量 ${if (change >= 0) "+" else ""}$change%"
             }
         }
     }
     val averageSession = if (totals.sessions == 0) 0 else totals.focusSeconds / totals.sessions
     val colors = MaterialTheme.colorScheme
+    val layout = LocalTraceLayout.current
     val heading = when (period) {
         StatisticsPeriod.DAY -> "当日专注"
         StatisticsPeriod.WEEK -> "当周专注"
@@ -70,36 +79,57 @@ internal fun StudyOverview(current: StatisticsSummary, previousFocusSeconds: Lon
     }
     val duration = remember(totals.focusSeconds, colors.primary) {
         highlightMetricDigits(compactDuration(totals.focusSeconds), SpanStyle(
-            color = colors.primary, fontSize = 36.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"
+            color = colors.primary, fontSize = 32.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"
         ))
     }
-    TraceSurface {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    TraceSurface(containerColor = if (layout.overviewTint) colors.surfaceContainer else colors.surface) {
+        Column(Modifier.padding(horizontal = layout.sectionPadding, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(heading, style = statisticsCardHeading(),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.Start),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(heading, style = statisticsCardHeading(), color = colors.onSurface)
+                    if (previousFocusSeconds > 0 || totals.focusSeconds == 0L) {
+                        Text(comparison, Modifier.align(Alignment.CenterVertically),
+                            style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                    }
+                }
                 Text(duration,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 44.sp),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 38.sp),
                     color = colors.onSurfaceVariant,
                     modifier = Modifier.testTag("study-total").semantics {
                         contentDescription = "$heading：${formatDuration(totals.focusSeconds)}"
                     })
-                Text(comparison, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+
             }
+            HorizontalDivider(color = colors.outlineVariant)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OverviewNumber("${totals.sessions}", "专注次数", Modifier.weight(1f))
                 OverviewNumber(compactDuration(averageSession), "单次平均", Modifier.weight(1f))
                 OverviewNumber(totals.focusPercent?.let { "$it%" } ?: "—", "专注率", Modifier.weight(1f))
             }
+            if (period != StatisticsPeriod.DAY || totals.focusSeconds > 0L) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (period != StatisticsPeriod.DAY && analysis.elapsedDays > 0) {
+                        InsightTag("学习 ${analysis.activeDays}/${analysis.elapsedDays} 天",
+                            Modifier.testTag("study-active-days"))
+                    }
+                    analysis.longPercent?.let {
+                        InsightTag("长段投入 $it%", Modifier.testTag("study-long-share"))
+                    }
+                }
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = onRecords, modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)) {
-                    Text("查看专注记录")
+                    Text("查看专注记录", textAlign = TextAlign.Center)
                 }
                 TextButton(onClick = onDetails, modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)) {
-                    Text("更多指标")
+                    Text("更多指标", textAlign = TextAlign.Center)
                 }
             }
         }
@@ -107,15 +137,21 @@ internal fun StudyOverview(current: StatisticsSummary, previousFocusSeconds: Lon
 }
 
 @Composable
+private fun InsightTag(value: String, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Text(value, modifier, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+}
+
+@Composable
 private fun OverviewNumber(value: String, label: String, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val metric = remember(value, colors.onSurface) {
         highlightMetricDigits(value, SpanStyle(
-            color = colors.onSurface, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"
+            color = colors.onSurface, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"
         ))
     }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(metric, style = MaterialTheme.typography.bodySmall.copy(lineHeight = 26.sp),
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Text(metric, style = MaterialTheme.typography.bodySmall.copy(lineHeight = 22.sp),
             color = colors.onSurfaceVariant)
         Text(label, style = MaterialTheme.typography.bodySmall,
             color = colors.onSurfaceVariant)
@@ -216,15 +252,7 @@ internal fun StudyTrend(summary: StatisticsSummary, period: StatisticsPeriod, wi
     }
 }
 
-private fun trendDuration(seconds: Long): String {
-    val hours = seconds / 3600
-    val minutes = seconds % 3600 / 60
-    return when {
-        hours == 0L -> "${minutes}m"
-        minutes == 0L -> "${hours}h"
-        else -> "${hours}h${minutes.toString().padStart(2, '0')}"
-    }
-}
+private fun trendDuration(seconds: Long): String = compactFocusDuration(seconds)
 
 private fun widestTrendLabel(points: List<TrendPoint>, style: ComposeTextStyle, measurer: TextMeasurer): Int =
     points.maxOf { point ->
@@ -295,11 +323,11 @@ private fun TrendBar(point: TrendPoint, maximum: Long, selected: Boolean, modifi
 
 @Composable
 private fun CompactHourBars(points: List<TrendPoint>, maximum: Long, selected: Int,
-    onSelect: (Int) -> Unit, testTag: String) {
+    onSelect: (Int) -> Unit, testTag: String, highlighted: Set<Int> = emptySet()) {
     Row(Modifier.fillMaxWidth().height(104.dp).testTag(testTag), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
         points.forEachIndexed { index, point ->
             val color = when {
-                index == selected -> MaterialTheme.colorScheme.primary
+                index == selected || index in highlighted -> MaterialTheme.colorScheme.primary
                 point.current -> MaterialTheme.colorScheme.primary.copy(alpha = .58f)
                 else -> MaterialTheme.colorScheme.primary.copy(alpha = .24f)
             }
@@ -326,87 +354,173 @@ private fun ChartLabel(value: String, modifier: Modifier = Modifier, style: Comp
 }
 
 @Composable
-internal fun TaskDistribution(summary: StatisticsSummary) {
-    val total = summary.totals.focusSeconds.coerceAtLeast(1)
-    var selected by remember(summary.range.start) { mutableStateOf<TaskFocusDistribution?>(null) }
+internal fun TaskDistribution(summary: StatisticsSummary, queryKey: Any = summary.range, onTaskRecords: (TaskFocusDistribution) -> Unit) {
+    val base = summary.taskDistribution.filter { it.focusSeconds > 0 }
+    val allocated = remember(base) { groupedFocusShareTenths(base.map { it.focusSeconds }) }
+    val palette = focusRingPalette()
+    val neutral = MaterialTheme.colorScheme.onSurfaceVariant
+    // Exact sector and legend colors are derived from the time-ranked source, never the selected sort.
+    val visibleRingItems = base.take(5)
+    val tintByKey = visibleRingItems.sortedBy { it.statisticsKey.orEmpty() }.mapIndexed { index, item ->
+        item.statisticsKey to palette[index]
+    }.toMap()
+    val shareByKey = base.mapIndexed { index, item -> item.statisticsKey to allocated[index] }.toMap()
+    val remainder = base.drop(5)
+    val ringParts = visibleRingItems.map { item ->
+        FocusRingPart(item.statisticsKey?.let { "task:$it" } ?: "free", item.title, item.focusSeconds, shareByKey.getValue(item.statisticsKey), tintByKey.getValue(item.statisticsKey))
+    } + if (remainder.isNotEmpty()) listOf(FocusRingPart("other", "其他 ${remainder.size} 项",
+        remainder.sumOf { it.focusSeconds }, remainder.sumOf { shareByKey.getValue(it.statisticsKey) }, neutral)) else emptyList()
+    var selected by remember(queryKey) { mutableStateOf<TaskFocusDistribution?>(null) }
+    val currentSelected = selected?.let { old -> base.firstOrNull { it.statisticsKey == old.statisticsKey } }
+    LaunchedEffect(selected, currentSelected) {
+        if (selected != null && currentSelected == null) selected = null
+    }
     var showAll by rememberSaveable(summary.range.start.toString(), summary.range.endExclusive.toString()) { mutableStateOf(false) }
-    val items = summary.taskDistribution
-    StatisticsSection("专注分布", "按待办") {
+    val multiDay = summary.range.endExclusive > summary.range.start.plusDays(1)
+    var byDays by rememberSaveable(summary.range.start.toString(), summary.range.endExclusive.toString()) { mutableStateOf(false) }
+    val items = remember(base, byDays, multiDay) {
+        if (multiDay && byDays) base.sortedWith(compareByDescending<TaskFocusDistribution> { it.activeDays }
+            .thenByDescending { it.focusSeconds }.thenBy { it.title }) else base
+    }
+    val colors = MaterialTheme.colorScheme
+    StatisticsSection("专注分布", "时长占比") {
         if (items.isEmpty()) EmptyChart("暂无待办分布")
-        else items.take(3).forEachIndexed { index, item ->
-            DistributionRow(item, index, total) { selected = item }
-        }
-        if (items.size > 3) {
-            TextButton(onClick = { showAll = true }, modifier = Modifier.align(Alignment.End)) {
-                Text("查看全部 ${items.size} 项")
+        else {
+            FocusShareRing(ringParts, queryKey)
+            if (multiDay && items.size > 1) Row(Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                FilterChip(selected = !byDays, onClick = { byDays = false },
+                    label = { Text("按时长") }, modifier = Modifier.testTag("task-rank-time"))
+                FilterChip(selected = byDays, onClick = { byDays = true },
+                    label = { Text("按天数") }, modifier = Modifier.testTag("task-rank-days"))
+            }
+            Column {
+                items.take(5).forEachIndexed { i, item ->
+                    if (i > 0) HorizontalDivider(Modifier.padding(start = 26.dp), color = colors.outlineVariant)
+                    DistributionRow(item, tintByKey[item.statisticsKey] ?: neutral, shareByKey.getValue(item.statisticsKey),
+                        multiDay) { selected = item }
+                }
+                if (items.size > 5) {
+                    val hidden = items.drop(5)
+                    HorizontalDivider(Modifier.padding(start = 26.dp), color = colors.outlineVariant)
+                    Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (!byDays) {
+                            Box(Modifier.size(11.dp).background(neutral, CircleShape))
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        val caption = if (byDays) "未列出" else "其他"
+                        Text("$caption ${hidden.size} 项 · ${focusShareLabel(hidden.sumOf { it.focusSeconds }, hidden.sumOf { shareByKey.getValue(it.statisticsKey) })}",
+                            Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                        TextButton(onClick = { showAll = true }) { Text("查看全部 ${items.size} 项") }
+                    }
+                }
             }
         }
     }
     if (showAll) AlertDialog(onDismissRequest = { showAll = false }, title = { Text("全部待办分布") },
         text = {
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 400.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                itemsIndexed(items) { index, item -> DistributionRow(item, index, total) { selected = item } }
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 400.dp)) {
+                itemsIndexed(items) { i, item ->
+                    if (i > 0) HorizontalDivider(color = colors.outlineVariant)
+                    DistributionRow(item, tintByKey[item.statisticsKey] ?: neutral, shareByKey.getValue(item.statisticsKey),
+                        multiDay) { selected = item }
+                }
             }
         }, confirmButton = { TextButton(onClick = { showAll = false }) { Text("关闭") } })
-    selected?.let { item ->
-        val ratio = item.focusSeconds.toDouble() / total
+    currentSelected?.let { item ->
+        val share = focusShareLabel(item.focusSeconds, shareByKey[item.statisticsKey] ?: 0)
         AlertDialog(onDismissRequest = { selected = null }, title = {
             Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                SmallMetric("专注时长", compactDuration(item.focusSeconds), Modifier.fillMaxWidth())
-                SmallMetric("专注次数", "${item.sessions} 次", Modifier.fillMaxWidth())
-                SmallMetric("时间占比", "${(ratio * 100).roundToInt()}%", Modifier.fillMaxWidth())
+                Surface(color = colors.surfaceVariant.copy(alpha = .45f), shape = MaterialTheme.shapes.medium) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("专注时长", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                        Text(compactDuration(item.focusSeconds), style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold)
+                        Text("本期占比 $share", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SmallMetric("专注次数", "${item.sessions} 次", Modifier.weight(1f))
+                    SmallMetric("投入天数", "${item.activeDays} 天", Modifier.weight(1f))
+                }
+                HorizontalDivider(color = colors.outlineVariant)
                 SmallMetric("单次平均", compactDuration(item.focusSeconds / item.sessions.coerceAtLeast(1)), Modifier.fillMaxWidth())
             }
-        }, confirmButton = { TextButton(onClick = { selected = null }) { Text("关闭") } })
+        }, confirmButton = {
+            TextButton(onClick = { selected = null; showAll = false; onTaskRecords(item) }) { Text("查看该任务记录") }
+        }, dismissButton = { TextButton(onClick = { selected = null }) { Text("关闭") } })
     }
 }
 
 @Composable
-private fun DistributionRow(item: TaskFocusDistribution, index: Int, total: Long, onClick: () -> Unit) {
-    val ratio = (item.focusSeconds.toFloat() / total).coerceIn(0f, 1f)
+private fun DistributionRow(item: TaskFocusDistribution, tint: Color, tenths: Int, showDays: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 48.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.fillMaxWidth().testTag("task-distribution-${item.statisticsKey ?: "free"}")
+        .clickable(onClick = onClick).heightIn(min = 48.dp).padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(11.dp).background(tint, CircleShape))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(item.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
-                modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${(ratio * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (showDays) Text("投入 ${item.activeDays} 天", style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant)
         }
-        LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth().height(5.dp)
-            .clip(RoundedCornerShape(3.dp)), color = if (index == 0) colors.primary else colors.secondary,
-            trackColor = colors.surfaceVariant)
+        Column(horizontalAlignment = Alignment.End) {
+            Text(focusShareLabel(item.focusSeconds, tenths),
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+            Text(trendDuration(item.focusSeconds), style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = colors.onSurfaceVariant)
+        }
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
     }
 }
 
 @Composable
-internal fun FocusRhythm(summary: StatisticsSummary) {
+internal fun FocusRhythm(summary: StatisticsSummary, insights: FocusInsights? = null) {
+    val analysis = insights ?: remember(summary) { focusInsights(summary) }
     val values = remember(summary.hours) { summary.hours.map { it.focusSeconds } }
     val max = remember(values) { values.maxOrNull()?.coerceAtLeast(1) ?: 1 }
     val peakHour = remember(values) {
         if (values.all { it == 0L }) null else values.indices.maxByOrNull { values[it] }
     }
     var selectedHour by rememberSaveable(summary.range.start.toString(), summary.range.endExclusive.toString()) {
-        mutableIntStateOf(peakHour ?: 0)
+        mutableIntStateOf(-1)
+    }
+    var windowSelected by rememberSaveable(summary.range.start.toString(), summary.range.endExclusive.toString()) {
+        mutableStateOf(false)
     }
     val points = remember(values) {
         values.mapIndexed { hour, seconds ->
             TrendPoint("rhythm-$hour", "$hour", "%02d:00 - %02d:00".format(hour, hour + 1), seconds, false)
         }
     }
-    StatisticsSection("专注时间分布", "按实际覆盖时段") {
+    StatisticsSection("专注时间分布",
+        if (summary.range.endExclusive == summary.range.start.plusDays(1)) "按实际覆盖时段" else "按钟点累计") {
         if (values.all { it == 0L }) EmptyChart("有记录后，这里会显示你的专注规律")
         else {
-            val activeHour = selectedHour.coerceIn(0, 23)
-            CompactHourBars(points, max, activeHour, { selectedHour = it }, "focus-rhythm-bars")
-            Text("%02d:00 - %02d:00 · %s".format(activeHour, activeHour + 1, compactDuration(values[activeHour])),
+            val activeHour = selectedHour.takeIf { it in 0..23 } ?: peakHour ?: 0
+            val window = analysis.bestWindow
+            val highlight = if (windowSelected && window != null) setOf(window.startHour, window.nextHour) else emptySet()
+            CompactHourBars(points, max, if (highlight.isEmpty()) activeHour else -1,
+                { selectedHour = it; windowSelected = false }, "focus-rhythm-bars", highlight)
+            Text(if (windowSelected && window != null) "${window.label} · ${compactDuration(window.seconds)}"
+                else "%02d:00 - %02d:00 · %s".format(activeHour, activeHour + 1, compactDuration(values[activeHour])),
                 modifier = Modifier.testTag("rhythm-selected-value"),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             peakHour?.let {
                 Text("专注最多：%02d:00 - %02d:00 · %s".format(it, it + 1, compactDuration(values[it])),
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            window?.let {
+                TextButton(onClick = { windowSelected = !windowSelected },
+                    modifier = Modifier.fillMaxWidth().testTag("rhythm-best-window"),
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp)) {
+                    Text("最集中两小时：${it.label} · ${trendDuration(it.seconds)}",
+                        Modifier.fillMaxWidth(), textAlign = TextAlign.Start)
+                }
             }
         }
     }
@@ -414,13 +528,15 @@ internal fun FocusRhythm(summary: StatisticsSummary) {
 
 @Composable
 private fun statisticsCardHeading() = MaterialTheme.typography.titleLarge.copy(
-    fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold
+    fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold
 )
 
 @Composable
 internal fun StatisticsSection(title: String, subtitle: String?, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val layout = LocalTraceLayout.current
     TraceSurface(modifier) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.padding(layout.sectionPadding), verticalArrangement =
+            Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.Bottom) {
                 Text(title, style = statisticsCardHeading(),

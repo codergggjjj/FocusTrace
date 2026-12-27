@@ -1,5 +1,6 @@
 package com.focustrace.ui.focus
 
+import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -17,6 +18,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
@@ -26,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -33,6 +38,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.focustrace.ui.components.*
 import kotlinx.coroutines.delay
 import com.focustrace.statistics.isValidFocusSession
+import com.focustrace.focus.AndroidTimerClock
+import com.focustrace.focus.TimerInstant
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -133,7 +140,7 @@ fun FocusHomeScreen(
                 }
             }
         }
-    } else BasePage("计时", "") {
+    } else BasePage("计时") {
         TextButton(onClick = onExit) { Text(backLabel) }
         state.lifecycleError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -148,6 +155,8 @@ fun FocusHomeScreen(
         onSave = { viewModel.setThreshold(it); showThreshold = false })
     if (s?.status == 2 && dismissedPauseAt != s.anchorWall) PauseDialog(
         pausedAt = s.anchorWall,
+        pausedElapsed = s.anchorElapsed,
+        pausedBoot = s.bootCount,
         busy = state.busy,
         onDismiss = { dismissedPauseAt = s.anchorWall },
         onResume = viewModel::resume)
@@ -161,16 +170,20 @@ fun FocusHomeScreen(
 private fun FocusActions(status: Int, busy: Boolean, immersive: Boolean,
     onPause: () -> Unit, onResume: () -> Unit, onEnd: () -> Unit) {
     val foreground = if (immersive) Color.White else MaterialTheme.colorScheme.onSurface
-    val padding = PaddingValues(12.dp)
+    val padding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+    val shape = MaterialTheme.shapes.large
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         // Allow space for an icon and four scaled Chinese characters in each button.
-        val minButtonWidth = 60.dp + with(LocalDensity.current) { 64.sp.toDp() }
+        val minButtonWidth = 64.dp + with(LocalDensity.current) { 64.sp.toDp() }
         FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = if (maxWidth >= minButtonWidth * 2 + 12.dp) 2 else 1,
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val action = Modifier.weight(1f).heightIn(min = 52.dp)
+            val action = Modifier.weight(1f).heightIn(min = 54.dp)
             if (status != 3) {
                 val paused = status == 2
-                Button(onClick = if (paused) onResume else onPause, enabled = !busy, contentPadding = padding,
+                Button(onClick = if (paused) onResume else onPause, enabled = !busy, contentPadding = padding, shape = shape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (immersive) Color.White else MaterialTheme.colorScheme.primary,
+                        contentColor = if (immersive) Color(0xFF20242A) else MaterialTheme.colorScheme.onPrimary),
                     modifier = action.testTag(if (paused) "focus-resume" else "focus-pause")) {
                     Icon(if (paused) Icons.Outlined.PlayArrow else Icons.Outlined.PauseCircleOutline,
                         contentDescription = null, modifier = Modifier.size(20.dp))
@@ -178,9 +191,11 @@ private fun FocusActions(status: Int, busy: Boolean, immersive: Boolean,
                     Text(if (paused) "继续专注" else "暂停")
                 }
             }
-            OutlinedButton(onClick = onEnd, enabled = !busy, modifier = action, contentPadding = padding,
-                border = BorderStroke(1.dp, foreground.copy(alpha = if (immersive) .6f else .25f)),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = foreground)) {
+            OutlinedButton(onClick = onEnd, enabled = !busy, modifier = action, contentPadding = padding, shape = shape,
+                border = BorderStroke(1.dp, foreground.copy(alpha = if (immersive) .65f else .25f)),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = if (immersive) Color.Black.copy(alpha = .48f) else Color.Transparent,
+                    contentColor = foreground)) {
                 Text(if (status == 3) "结束休息" else "结束专注")
             }
         }
@@ -188,14 +203,18 @@ private fun FocusActions(status: Int, busy: Boolean, immersive: Boolean,
 }
 
 @Composable
-private fun PauseDialog(pausedAt: Long, busy: Boolean, onDismiss: () -> Unit, onResume: () -> Unit) {
-    val pausedSeconds by produceState(
-        initialValue = ((System.currentTimeMillis() - pausedAt) / 1_000).coerceAtLeast(0),
-        key1 = pausedAt
-    ) {
+private fun PauseDialog(pausedAt: Long, pausedElapsed: Long, pausedBoot: Int, busy: Boolean,
+    onDismiss: () -> Unit, onResume: () -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val clock = remember(context) { AndroidTimerClock(context) }
+    val currentBoot = remember(clock) { runCatching { clock.boot() }.getOrDefault(-1) }
+    val anchor = remember(pausedAt, pausedElapsed, pausedBoot) { TimerInstant(pausedAt, pausedElapsed, pausedBoot) }
+    fun elapsed() = pauseDisplayMillis(anchor, TimerInstant(System.currentTimeMillis(), SystemClock.elapsedRealtime(), currentBoot))
+    val pausedSeconds by produceState(initialValue = elapsed() / 1000, key1 = anchor, key2 = currentBoot) {
         while (true) {
-            value = ((System.currentTimeMillis() - pausedAt) / 1_000).coerceAtLeast(0)
-            delay(1_000)
+            val millis = elapsed()
+            value = millis / 1000
+            delay(1000 - millis % 1000)
         }
     }
     AlertDialog(
@@ -206,10 +225,10 @@ private fun PauseDialog(pausedAt: Long, busy: Boolean, onDismiss: () -> Unit, on
         text = {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(formatPauseDuration(pausedSeconds),
-                    style = MaterialTheme.typography.displaySmall.copy(fontFamily = FontFamily.Monospace),
+                val pauseText = focusTimerText(pausedSeconds)
+                AdaptiveFocusClock(pauseText, MaterialTheme.colorScheme.onSurface, maximumSize = 42,
                     modifier = Modifier.testTag("pause-duration").semantics {
-                        contentDescription = "已暂停 ${formatPauseDuration(pausedSeconds)}"
+                        contentDescription = "已暂停 $pauseText"
                     })
                 Text("暂停时长", style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -225,46 +244,109 @@ private fun PauseDialog(pausedAt: Long, busy: Boolean, onDismiss: () -> Unit, on
         })
 }
 
-private fun formatPauseDuration(seconds: Long): String = if (seconds >= 3_600) {
-    "%02d:%02d:%02d".format(seconds / 3_600, seconds % 3_600 / 60, seconds % 60)
-} else "%02d:%02d".format(seconds / 60, seconds % 60)
-
 @Composable
-private fun LiveTimer(viewModel: FocusViewModel, session: com.focustrace.data.local.entity.FocusSessionEntity, title: String, immersive: Boolean) {
+private fun LiveTimer(viewModel: FocusViewModel, session: com.focustrace.data.local.entity.FocusSessionEntity,
+    title: String, immersive: Boolean) {
     val timer by viewModel.timer.collectAsStateWithLifecycle()
-    TimerDisplay(title = title, seconds = if (session.type == 1) timer.elapsedSeconds else timer.remainingSeconds,
-        status = when (session.status) { 1 -> "正在专注"; 2 -> "已暂停"; else -> "正在休息" },
-        progress = if (session.type == 0) (1f - timer.remainingSeconds.toFloat() /
-            (if (session.status == 3) session.restSeconds else session.plannedSeconds).coerceAtLeast(1)).coerceIn(0f, 1f) else null,
-        immersive = immersive)
+    val resting = session.status == 3
+    val countUp = session.type == 1 && !resting
+    val seconds = if (countUp) timer.elapsedSeconds else timer.remainingSeconds
+    val totalSeconds = when {
+        resting -> session.restSeconds
+        session.type == 0 -> session.plannedSeconds
+        else -> 0L
+    }
+    val progress = if (!countUp && totalSeconds > 0 && timer.remainingSeconds in 0L..totalSeconds)
+        (1.0 - timer.remainingSeconds.toDouble() / totalSeconds).toFloat().coerceIn(0f, 1f) else null
+    TimerDisplay(title, seconds, if (resting) "休息倒计时" else if (countUp) "正向计时" else "番茄钟",
+        session.status, progress, immersive)
+}
+
+/** One fitted layout per digit pattern/width; seconds still recompose only LiveTimer. */
+@Composable
+private fun AdaptiveFocusClock(text: String, color: Color, modifier: Modifier = Modifier, maximumSize: Int = 72) {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val baseStyle = MaterialTheme.typography.displaySmall.copy(
+        fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, letterSpacing = 0.sp)
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val availableWidth = (constraints.maxWidth - 8).coerceAtLeast(1)
+        val availableHeight = constraints.maxHeight
+        val pattern = text.map { if (it == ':') ':' else '8' }.joinToString("")
+        val fitted = remember(availableWidth, availableHeight, pattern, maximumSize, density, baseStyle, measurer) {
+            val sample = AnnotatedString(pattern)
+            var low = 1
+            var high = maximumSize
+            var best = 1
+            while (low <= high) {
+                val middle = (low + high) / 2
+                val measured = measurer.measure(sample,
+                    style = baseStyle.copy(fontSize = middle.sp, lineHeight = (middle * 1.18f).sp),
+                    maxLines = 1, softWrap = false,
+                    constraints = Constraints(maxWidth = availableWidth, maxHeight = availableHeight))
+                if (!measured.hasVisualOverflow) { best = middle; low = middle + 1 }
+                else high = middle - 1
+            }
+            best.sp
+        }
+        Text(text, Modifier.fillMaxWidth().then(modifier), style = baseStyle.copy(fontSize = fitted, lineHeight = fitted * 1.18f),
+            color = color, maxLines = 1, softWrap = false, textAlign = TextAlign.Center)
+    }
 }
 
 @Composable
-private fun TimerDisplay(title: String, seconds: Long, status: String, progress: Float?, immersive: Boolean) {
-    val foreground = if (immersive) Color.White else MaterialTheme.colorScheme.onSurface
-    Surface(shape = MaterialTheme.shapes.extraLarge,
-        color = if (immersive) Color.Black.copy(alpha = 0.42f) else MaterialTheme.colorScheme.surface,
-        modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(title, Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
+internal fun TimerDisplay(title: String, seconds: Long, mode: String, statusCode: Int, progress: Float?, immersive: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    val foreground = if (immersive) Color.White else colors.onSurface
+    val secondary = if (immersive) Color.White.copy(alpha = .88f) else colors.onSurfaceVariant
+    val accent = when {
+        immersive -> Color.White
+        statusCode == 2 -> colors.secondary
+        statusCode == 3 -> colors.tertiary
+        else -> colors.primary
+    }
+    val status = when (statusCode) { 1 -> "正在专注"; 2 -> "已暂停"; else -> "正在休息" }
+    val time = focusTimerText(seconds)
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
+        color = if (immersive) Color.Black.copy(alpha = .56f) else Color.Transparent) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = if (immersive) 14.dp else 4.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, Modifier.fillMaxWidth().testTag("focus-task-title"), textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
                 color = foreground, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Box(Modifier.fillMaxWidth().heightIn(min = 218.dp), contentAlignment = Alignment.Center) {
-                if (progress != null && LocalDensity.current.fontScale <= 1.3f) CircularProgressIndicator(
-                    progress = { progress }, modifier = Modifier.size(210.dp),
-                    color = if (immersive) Color.White else MaterialTheme.colorScheme.primary,
-                    trackColor = if (immersive) Color.White.copy(alpha = 0.28f) else MaterialTheme.colorScheme.primaryContainer,
-                    strokeWidth = 4.dp)
-                Column(horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("%02d:%02d".format(seconds / 60, seconds % 60),
-                        style = MaterialTheme.typography.displaySmall.copy(fontSize = 42.sp,
-                            fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium),
-                        color = foreground, maxLines = 1)
-                    Text(status, color = if (immersive) Color.White else MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.titleSmall)
+            Text(mode, style = MaterialTheme.typography.bodySmall, color = secondary)
+
+            // Preserve the product's real countdown ring on regular screens.
+            // Provide a real progress line instead when the ring would compromise large/long digits.
+            BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val showRing = progress != null && LocalDensity.current.fontScale <= 1.15f && maxWidth >= 218.dp && time.length <= 8
+                if (showRing) {
+                    val diameter = 204.dp
+                    Box(Modifier.size(diameter), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(progress = { requireNotNull(progress) },
+                            modifier = Modifier.fillMaxSize().testTag("focus-timer-progress"),
+                            color = accent, trackColor = if (immersive) Color.White.copy(alpha = .24f) else colors.surfaceVariant,
+                            strokeWidth = 4.dp)
+                        Box(Modifier.width(diameter - 30.dp)) {
+                            AdaptiveFocusClock(time, foreground, Modifier.testTag("focus-timer-value"),
+                                maximumSize = if (seconds >= 3600L) 42 else 56)
+                        }
+                    }
+                } else Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.fillMaxWidth().heightIn(min = 80.dp), contentAlignment = Alignment.Center) {
+                        AdaptiveFocusClock(time, foreground, Modifier.testTag("focus-timer-value"),
+                            maximumSize = if (seconds >= 3600L) 58 else 72)
+                    }
+                    if (progress != null) LinearProgressIndicator(progress = { progress },
+                        modifier = Modifier.fillMaxWidth(.88f).height(5.dp).testTag("focus-timer-progress"),
+                        color = accent, trackColor = if (immersive) Color.White.copy(alpha = .24f) else colors.surfaceVariant)
                 }
+            }
+            Surface(shape = MaterialTheme.shapes.small,
+                color = if (immersive) Color.White.copy(alpha = .16f) else accent.copy(alpha = .12f)) {
+                Text(status, Modifier.testTag("focus-timer-status").padding(horizontal = 12.dp, vertical = 5.dp),
+                    style = MaterialTheme.typography.labelLarge, color = accent)
             }
         }
     }

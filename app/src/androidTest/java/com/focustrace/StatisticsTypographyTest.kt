@@ -50,7 +50,7 @@ class StatisticsTypographyTest {
         val text = layout.layoutInput.text
         assertEquals("12345 小时 25 分", text.text)
         assertEquals(listOf("12345", "25"), text.spanStyles
-            .filter { it.item.fontSize == 36.sp }.map { text.text.substring(it.start, it.end) })
+            .filter { it.item.fontSize == 32.sp }.map { text.text.substring(it.start, it.end) })
         assertFalse("The complete duration should fit by wrapping", layout.hasVisualOverflow)
     }
 }

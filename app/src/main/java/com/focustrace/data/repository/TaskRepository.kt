@@ -7,14 +7,17 @@ class TaskRepository(private val tasks: TaskDao) {
     suspend fun insert(task: TaskEntity): Long {
         require(task.studyGoalMinutes >= 0)
         require(TaskRepeat.valid(task.repeatType))
-        return tasks.insertAtTop(task.copy(repeatLastDate = java.time.LocalDate.now().toString()))
+        return tasks.saveTask(task.copy(id = 0))
     }
-    suspend fun refreshRepeats() = tasks.refreshRepeats(java.time.LocalDate.now(), System.currentTimeMillis())
+    suspend fun refreshRepeats(date: java.time.LocalDate = java.time.LocalDate.now()) =
+        tasks.refreshRepeats(date, System.currentTimeMillis())
     suspend fun update(task: TaskEntity) {
         require(task.studyGoalMinutes >= 0)
         require(TaskRepeat.valid(task.repeatType))
-        tasks.updateKeepingRepeatCursor(task)
+        tasks.saveTask(task)
     }
-    suspend fun delete(task: TaskEntity) = tasks.delete(task)
+    suspend fun setCompleted(id: Long, completed: Boolean) =
+        tasks.setCompleted(id, completed, System.currentTimeMillis())
+    suspend fun delete(task: TaskEntity) = tasks.archiveTask(task.id)
     suspend fun movePending(id: Long, move: TaskMove) = tasks.movePending(id, move)
 }

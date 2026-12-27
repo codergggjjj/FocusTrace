@@ -1,15 +1,26 @@
 package com.focustrace.data.repository
 
 import android.content.Context
+import android.content.ContentResolver
 import android.net.Uri
 import android.util.AtomicFile
+import android.util.Log
+import java.io.IOException
 import androidx.room.withTransaction
 import com.focustrace.data.datastore.SettingsDataStore
+import com.focustrace.data.datastore.PendingRestore
+import com.focustrace.data.datastore.MalformedRestoreReceipt
 import com.focustrace.data.datastore.UserSettings
 import com.focustrace.data.local.FocusTraceDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.CancellationException
+import java.security.MessageDigest
+import java.security.DigestInputStream
+import java.io.FilterInputStream
+import java.util.UUID
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -31,7 +42,16 @@ data class BackupPreview(
     val hasCustomBackground: Boolean
 )
 
-data class SafetyBackup(val slot: Int, val preview: BackupPreview)
+data class SafetyBackup(val slot: Int, val preview: BackupPreview, val digest: String? = null)
+internal data class RestoreSelection(val preview: BackupPreview, val fingerprint: String)
+
+sealed interface BackupRecoveryState {
+    data object Checking : BackupRecoveryState
+    data object Clear : BackupRecoveryState
+    data object ReadFailed : BackupRecoveryState
+    data class Malformed(val token: String) : BackupRecoveryState
+    data class Pending(val id: String, val checkpoint: SafetyBackup?, val sourceSlot: Int? = null) : BackupRecoveryState
+}
 
 /** User-initiated, offline backup. No Room schema changes or raw database files. */
 class BackupRepository(
@@ -42,6 +62,62 @@ class BackupRepository(
 ) {
     private val mutex = Mutex()
     private val dao = database.backupDao()
+    private val _recovery = MutableStateFlow<BackupRecoveryState>(BackupRecoveryState.Checking)
+    val recovery = _recovery.asStateFlow()
+
+    private fun safetyDigest(slot: Int): String = archiveDigest(safetyFile(slot).openRead())
+
+    private fun archiveDigest(stream: InputStream): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        stream.use { input ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
+    private fun verifiedCheckpoint(receipt: PendingRestore): BackupData? = try {
+        if (safetyDigest(receipt.slot) != receipt.digest) null
+        else readSafety(receipt.slot)?.takeIf { it.createdAt == receipt.createdAt }
+    } catch (_: Exception) { null }
+
+    private suspend fun refreshRecovery() {
+        _recovery.value = try {
+            val receipt = settingsStore.pendingRestore()
+            if (receipt == null) BackupRecoveryState.Clear
+            else BackupRecoveryState.Pending(receipt.operationId,
+                verifiedCheckpoint(receipt)?.let { SafetyBackup(receipt.slot, it.preview(), receipt.digest) }, protectedSourceSlot(receipt))
+        } catch (e: MalformedRestoreReceipt) { BackupRecoveryState.Malformed(e.token) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { BackupRecoveryState.ReadFailed }
+    }
+
+    suspend fun checkRecovery() = mutex.withLock {
+        withContext(Dispatchers.IO) { refreshRecovery() }
+    }
+
+    /** Acknowledging keeps the current database and both stored safety copies intact. */
+    suspend fun keepCurrentAfterRecovery(id: String) = mutex.withLock { withContext(Dispatchers.IO) {
+        try {
+            if (id.startsWith("malformed:")) settingsStore.acknowledgeMalformedRestore(id)
+            else settingsStore.acknowledgeRestore(id)
+        } finally {
+            refreshRecovery()
+        }
+    } }
+
+    suspend fun restorePendingCheckpoint(id: String): BackupPreview = mutex.withLock { withContext(Dispatchers.IO) {
+        val receipt = settingsStore.pendingRestore()
+        check(receipt != null && receipt.operationId == id) { "恢复状态已变化" }
+        check(protectedSourceSlot(receipt) == null) { "两份安全备份均受保护，请先检查或导出当前数据并确认恢复状态" }
+        val data = verifiedCheckpoint(receipt) ?: error("恢复前的安全备份已损坏，当前数据未被替换")
+        // Do not clear the previous receipt until the replacement settings and new receipt commit together.
+        replaceWith(data, sourceSlot = receipt.slot, expectedPendingId = id)
+    } }
 
     private fun safetyFile(slot: Int): AtomicFile {
         require(slot in 0..1) { "安全备份不存在" }
@@ -75,7 +151,7 @@ class BackupRepository(
     suspend fun export(uri: Uri): BackupPreview = mutex.withLock { withContext(Dispatchers.IO) {
         val data = database.withTransaction {
             check(dao.activeTimerCount() == 0) { "请先结束当前专注或休息，再创建备份" }
-            snapshot(settingsStore.settings.first())
+            snapshot(settingsStore.strictSettings())
         }
         val bytes = manifest(data)
         val output = context.contentResolver.openOutputStream(uri, "wt") ?: error("无法写入选定文件")
@@ -87,15 +163,106 @@ class BackupRepository(
         read(uri).preview()
     } }
 
+    // Fingerprint the validated payload, including image bytes. The actual replacement uses
+    // this same parsed object, not a second read of a possibly changed SAF document.
+    private fun restoreSelection(data: BackupData): RestoreSelection {
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(MessageDigest.getInstance("SHA-256").digest(manifest(data)))
+        data.customBackground?.let { digest.update(MessageDigest.getInstance("SHA-256").digest(it)) }
+        return RestoreSelection(data.preview(), digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) })
+    }
+
+    internal suspend fun inspectForRestore(uri: Uri): RestoreSelection = mutex.withLock { withContext(Dispatchers.IO) {
+        restoreSelection(read(uri))
+    } }
+
     private fun readSafety(slot: Int): BackupData? = try {
         readArchive(safetyFile(slot).openRead())
     } catch (_: FileNotFoundException) { null }
 
-    private fun availableSafetyBackups(): List<SafetyBackup> = (0..1).mapNotNull { slot ->
-        // A damaged old checkpoint must not prevent a fresh checkpoint or a normal import.
-        try { readSafety(slot)?.let { SafetyBackup(slot, it.preview()) } }
-        catch (_: Exception) { null }
-    }.sortedByDescending { it.preview.createdAt }
+    private fun safetySlotOccupied(slot: Int): Boolean {
+        val base = safetyFile(slot).baseFile
+        return base.exists() || File(base.path + ".bak").exists() || File(base.path + ".new").exists()
+    }
+
+    // Old receipts did not identify the source. An occupied second slot might be the original
+    // source, including a partial AtomicFile write; protect it without opening either file.
+    private fun protectedSourceSlot(receipt: PendingRestore): Int? =
+        receipt.sourceSlot ?: (1 - receipt.slot).takeIf { !receipt.sourceKnown && safetySlotOccupied(it) }
+
+    private data class SafetySlot(val slot: Int, val preview: BackupPreview?, val occupied: Boolean)
+    private fun safetySlots(): List<SafetySlot> = (0..1).map { slot ->
+        val occupied = safetySlotOccupied(slot)
+        val preview = try { readSafety(slot)?.preview() } catch (_: Exception) { null }
+        SafetySlot(slot, preview, occupied || preview != null)
+    }
+
+    private fun committedSafetyFile(slot: Int): File {
+        val file = safetyFile(slot).baseFile
+        check(file.isFile && !File(file.path + ".bak").exists() && !File(file.path + ".new").exists()) {
+            "安全备份未完成或已变化，请重新检查"
+        }
+        return file
+    }
+
+    /** Parse and hash the very same committed safety archive, without triggering AtomicFile side effects. */
+    private fun readSelectedSafety(copy: SafetyBackup): BackupData {
+        check(copy.digest != null) { "安全备份未完成，请重新检查" }
+        val digest = MessageDigest.getInstance("SHA-256")
+        val data = DigestInputStream(committedSafetyFile(copy.slot).inputStream(), digest).use { input ->
+            val parsed = readArchive(object : FilterInputStream(input) { override fun close() {} })
+            // The ZIP parser may finish before the central directory; include the entire file.
+            val buffer = ByteArray(8192)
+            while (input.read(buffer) != -1) { /* DigestInputStream updates the digest. */ }
+            parsed
+        }
+        val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        check(copy.digest == actual && copy.preview == data.preview()) { "安全备份已变化，请重新选择" }
+        return data
+    }
+
+    internal suspend fun inspectSafetyForRestore(copy: SafetyBackup): BackupPreview =
+        mutex.withLock { withContext(Dispatchers.IO) { readSelectedSafety(copy).preview() } }
+
+    private fun availableSafetyBackups(): List<SafetyBackup> = safetySlots()
+        .mapNotNull { entry ->
+            entry.preview?.let { preview ->
+                val digest = try { archiveDigest(committedSafetyFile(entry.slot).inputStream()) }
+                catch (_: Exception) { null }
+                SafetyBackup(entry.slot, preview, digest)
+            }
+        }.sortedByDescending { it.preview.createdAt }
+
+    /** Export uses the system document picker only; no private-file URI or restore is accepted. */
+    suspend fun exportSafetyBackup(copy: SafetyBackup, uri: Uri): BackupPreview {
+        require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "请选择系统文件选择器中的保存位置" }
+        return exportSafetyBackup(copy) {
+            context.contentResolver.openOutputStream(uri, "wt") ?: error("无法写入选定文件")
+        }
+    }
+
+    // The stream factory is invoked only after validating the committed file and its selected
+    // identity. The repository mutex prevents internal slot rotation until copying is complete.
+    internal suspend fun exportSafetyBackup(copy: SafetyBackup, openDestination: () -> OutputStream): BackupPreview =
+        mutex.withLock { withContext(Dispatchers.IO) {
+            val file = committedSafetyFile(copy.slot)
+            val digest = archiveDigest(file.inputStream())
+            check(copy.digest != null && digest == copy.digest) { "安全备份已变化，请重新选择" }
+            val preview = readArchive(file.inputStream()).preview()
+            check(preview == copy.preview) { "安全备份已变化，请重新选择" }
+            // Read directly: AtomicFile.openRead may rename or delete sidecars.
+            // No snapshot, settings edit, recovery acknowledgement or rewrite belongs to export.
+            file.inputStream().use { input -> openDestination().use { output -> input.copyTo(output) } }
+            preview
+        } }
+
+    private fun checkpointSlot(sourceSlot: Int?): Int {
+        val candidates = safetySlots().filter { it.slot != sourceSlot }
+        candidates.firstOrNull { !it.occupied }?.let { return it.slot }
+        // Never overwrite a file that could not be read; leave both original copies intact.
+        check(candidates.all { it.preview != null }) { "安全备份存在无法读取的文件，已保留原数据，暂不能恢复" }
+        return candidates.minBy { requireNotNull(it.preview).createdAt }.slot
+    }
 
     suspend fun safetyBackups(): List<SafetyBackup> = mutex.withLock { withContext(Dispatchers.IO) {
         availableSafetyBackups()
@@ -127,24 +294,40 @@ class BackupRepository(
         replaceWith(read(uri))
     } }
 
+    internal suspend fun restore(uri: Uri, expected: RestoreSelection): BackupPreview =
+        mutex.withLock { withContext(Dispatchers.IO) {
+            val data = read(uri)
+            check(restoreSelection(data) == expected) { "备份文件已变化，请重新选择" }
+            replaceWith(data)
+        } }
+
+    internal suspend fun restoreSafetyBackup(copy: SafetyBackup): BackupPreview =
+        mutex.withLock { withContext(Dispatchers.IO) {
+            val data = readSelectedSafety(copy)
+            replaceWith(data, sourceSlot = copy.slot)
+        } }
+
     suspend fun restoreSafetyBackup(slot: Int): BackupPreview = mutex.withLock { withContext(Dispatchers.IO) {
         val data = readSafety(slot) ?: error("安全备份已不存在，请重新选择")
         replaceWith(data, sourceSlot = slot)
     } }
 
-    private suspend fun replaceWith(data: BackupData, sourceSlot: Int? = null): BackupPreview = withContext(NonCancellable) {
-        val previousSettings = settingsStore.settings.first()
+    private suspend fun replaceWith(data: BackupData, sourceSlot: Int? = null, expectedPendingId: String? = null): BackupPreview =
+        withContext(NonCancellable) {
+        val previousReceipt = settingsStore.pendingRestore()
+        check(previousReceipt?.operationId == expectedPendingId) { "上次恢复尚未确认，请先检查恢复状态" }
+        check(previousReceipt == null || protectedSourceSlot(previousReceipt) == null) { "两份安全备份均受保护，请先确认恢复状态" }
+        val targetSlot = checkpointSlot(sourceSlot)
+        val previousSettings = settingsStore.strictSettings()
         val previousImage = previousSettings.focusBackgroundCustomPath
         val restoredImage = data.customBackground?.let { images.restoreFromBackup(it) }
-        // Never overwrite the snapshot the user is restoring. Two rotating slots retain the previous recovery point.
-        val currentSlot = sourceSlot ?: availableSafetyBackups().firstOrNull()?.slot
-        val targetSlot = if (currentSlot == 0) 1 else 0
-        var settingsApplied = false
+        val operationId = UUID.randomUUID().toString()
         try {
             database.withTransaction {
                 check(dao.activeTimerCount() == 0) { "请先结束当前专注或休息，再恢复备份" }
                 val checkpoint = snapshot(previousSettings)
                 writeSafety(targetSlot, checkpoint)
+                val receipt = PendingRestore(operationId, targetSlot, checkpoint.createdAt, safetyDigest(targetSlot), sourceSlot)
                 dao.clearDistractions()
                 dao.clearSessions()
                 dao.clearTasks()
@@ -153,19 +336,43 @@ class BackupRepository(
                 dao.insertTasks(data.tasks)
                 dao.insertSessions(data.sessions)
                 dao.insertDistractions(data.distractions)
-                settingsStore.update(data.settings.copy(focusBackgroundCustomPath = restoredImage))
-                settingsApplied = true
+                // Both fields become durable together. A process death before SQLite commit cannot hide the receipt.
+                settingsStore.applyRestore(data.settings.copy(focusBackgroundCustomPath = restoredImage),
+                    receipt, expectedPendingId)
             }
         } catch (e: Exception) {
-            withContext(NonCancellable) {
-                if (settingsApplied) try { settingsStore.update(previousSettings) }
-                catch (rollback: Exception) { e.addSuppressed(rollback) }
+            var rolledBack = false
+            try {
+                val currentReceipt = settingsStore.pendingRestore()
+                if (currentReceipt?.operationId == operationId) {
+                    settingsStore.rollbackRestore(operationId, previousSettings, previousReceipt)
+                    rolledBack = true
+                } else if (currentReceipt == previousReceipt) {
+                    rolledBack = true // the replacement settings never committed
+                }
+            } catch (rollback: Exception) { e.addSuppressed(rollback) }
+            if (rolledBack && restoredImage != previousImage) {
                 try { images.deleteOwned(restoredImage) }
                 catch (cleanup: Exception) { e.addSuppressed(cleanup) }
             }
+            refreshRecovery()
             throw e
         }
-        if (previousImage != restoredImage) images.deleteOwned(previousImage)
+        // The SQLite transaction has returned successfully; acknowledgement failure must not roll it back.
+        val acknowledged = try {
+            settingsStore.acknowledgeRestore(operationId)
+            _recovery.value = BackupRecoveryState.Clear
+            true
+        } catch (e: Exception) {
+            Log.w("FocusTraceBackup", "Restore committed, confirmation pending", e)
+            refreshRecovery()
+            false
+        }
+        if (acknowledged && previousImage != restoredImage) {
+            try { images.deleteOwned(previousImage) }
+            catch (cleanup: IOException) { Log.w("FocusTraceBackup", "Old background cleanup failed", cleanup) }
+            catch (cleanup: SecurityException) { Log.w("FocusTraceBackup", "Old background cleanup failed", cleanup) }
+        }
         data.preview()
     }
 

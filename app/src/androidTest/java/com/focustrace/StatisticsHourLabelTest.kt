@@ -57,6 +57,10 @@ class StatisticsHourLabelTest {
         compose.onNodeWithContentDescription("13:00 - 14:00，", substring = true).performClick()
         compose.onNodeWithText("13:00 - 14:00 · 30 分钟").assertExists()
         compose.onNodeWithText("专注最多：14:00 - 15:00 · 1 小时 0 分").assertExists()
+        compose.onNodeWithTag("rhythm-best-window").performClick()
+        compose.onNodeWithTag("rhythm-selected-value").assertTextEquals("13:00 - 15:00 · 1 小时 30 分")
+        compose.onNodeWithContentDescription("15:00 - 16:00，", substring = true).performClick()
+        compose.onNodeWithTag("rhythm-selected-value").assertTextEquals("15:00 - 16:00 · 10 分钟")
         for (hour in listOf("10", "12", "14", "22")) {
             val label = compose.onNodeWithText(hour, useUnmergedTree = true)
             val bounds = label.getUnclippedBoundsInRoot()

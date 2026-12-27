@@ -7,7 +7,6 @@ import com.focustrace.data.local.entity.TaskEntity
 import com.focustrace.data.repository.FocusRepository
 import com.focustrace.data.repository.StatisticsRepository
 import com.focustrace.data.repository.TaskRepository
-import com.focustrace.statistics.StatisticsRange
 import com.focustrace.statistics.TaskStudySummary
 import com.focustrace.ui.components.LoadState
 import com.focustrace.ui.components.asLoadState
@@ -16,7 +15,13 @@ import kotlinx.coroutines.flow.*
 import java.time.LocalDate
 import java.time.ZoneId
 
-data class TaskStudyData(val task: TaskEntity?, val tasks: List<TaskEntity>, val summary: TaskStudySummary)
+data class TaskStudyData(val task: TaskEntity?, val tasks: List<TaskEntity>, val summary: TaskStudySummary, val days: Int = 7) {
+    val dailySeconds: List<Long> = summary.trend.days.map { it.totals.focusSeconds }
+    val recentSeconds: Long = summary.trend.totals.focusSeconds
+    val activeDays: Int = dailySeconds.count { it > 0 }
+    val bestDayIndex: Int? = dailySeconds.indices.filter { dailySeconds[it] > 0 }.maxByOrNull { dailySeconds[it] }
+    val bestSeconds: Long = bestDayIndex?.let { dailySeconds[it] } ?: 0
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TaskStudyViewModel(
@@ -35,13 +40,12 @@ class TaskStudyViewModel(
             delay(60_000)
         }
     }.distinctUntilChanged()
-    val uiState = combine(days, calendar, reload) { count, date, _ ->
-        StatisticsRange(date.first.minusDays(count - 1L), date.first.plusDays(1), date.second)
-    }.flatMapLatest { range ->
-        combine(repository.taskStudy(taskId, range), taskRepository.allTasks) { summary, tasks ->
-            TaskStudyData(tasks.firstOrNull { it.id == taskId }, tasks, summary)
-        }.asLoadState()
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LoadState.Loading)
+    val uiState = reload.flatMapLatest {
+        combine(repository.taskStudyWindows(taskId, calendar), taskRepository.allTasks.distinctUntilChanged(), days) { windows, tasks, count ->
+            TaskStudyData(tasks.firstOrNull { it.id == taskId }, tasks,
+                if (count == 30) windows.month else windows.week, count)
+        }.asLoadState().onStart { emit(LoadState.Loading) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(stopTimeoutMillis = 5000, replayExpirationMillis = 0), LoadState.Loading)
 
     private val _saving = MutableStateFlow(false)
     val saving = _saving.asStateFlow()
@@ -52,8 +56,8 @@ class TaskStudyViewModel(
     val manualOverlap = MutableStateFlow(false)
     fun clearManualOverlap() { manualOverlap.value = false }
     fun clearError() { _error.value = null; clearManualOverlap() }
-    fun saveManual(id: Long?, date: String, start: String, end: String, task: Long?, note: String, allowOverlap: Boolean = false, done: () -> Unit) =
-        write(done) { focusRepository.saveManual(id, date, start, end, task, note, allowOverlap) }
+    fun saveManual(id: Long?, date: String, start: String, end: String, task: Long?, note: String, allowOverlap: Boolean = false, clearAssociation: Boolean = false, done: () -> Unit) =
+        write(done) { focusRepository.saveManual(id, date, start, end, task, note, allowOverlap, clearAssociation) }
     fun deleteManual(id: Long, done: () -> Unit) = write(done) { focusRepository.deleteManual(id) }
     fun deleteRecord(id: Long, done: () -> Unit) = write(done) { focusRepository.deleteRecord(id) }
     private fun write(done: () -> Unit, action: suspend () -> Unit) {

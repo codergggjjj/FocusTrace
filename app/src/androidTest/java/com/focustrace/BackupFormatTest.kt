@@ -95,4 +95,21 @@ class BackupFormatTest {
         assertTrue(runCatching { BackupFormat.decode(BackupFormat.encode(dangling), null) }.isFailure)
         assertTrue(runCatching { BackupFormat.decode(BackupFormat.encode(active), null) }.isFailure)
     }
+
+    @Test fun rejectsCorruptArchiveFlagAndCompletedRecordWithoutEndTime() {
+        val task = TaskEntity(id = 1, title = "旧任务", targetMinutes = 25, archived = true, createdAt = 1, updatedAt = 1)
+        val session = FocusSessionEntity(id = 1, taskId = 1, type = 1, startTime = 1, endTime = 601001,
+            plannedSeconds = 0, focusSeconds = 600, status = 4)
+        val data = BackupData(1, emptyList(), listOf(task), listOf(session), emptyList(), UserSettings(), null)
+        val json = org.json.JSONObject(BackupFormat.encode(data))
+        json.getJSONArray("tasks").getJSONObject(0).put("archived", "damaged")
+        assertTrue(runCatching { BackupFormat.decode(json.toString(), null) }.isFailure)
+        val missingEnd = data.copy(sessions = listOf(session.copy(endTime = null)))
+        assertTrue(runCatching { BackupFormat.decode(BackupFormat.encode(missingEnd), null) }.isFailure)
+        assertTrue(BackupFormat.decode(BackupFormat.encode(data), null).tasks.single().archived)
+        // Version 1 archives predate the flag.
+        json.put("version", 1)
+        json.getJSONArray("tasks").getJSONObject(0).remove("archived")
+        assertEquals(false, BackupFormat.decode(json.toString(), null).tasks.single().archived)
+    }
 }

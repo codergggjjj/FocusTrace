@@ -236,6 +236,7 @@ class StatisticsTest {
                 val todo = repository.todoSummary(range).first()
                 assertEquals(3600L, todo.focusSeconds)
                 assertEquals(mapOf(task to 1), todo.taskSessions)
+                assertEquals(mapOf(task to 3600L), todo.taskSeconds)
                 val goals = repository.learningGoals(day, zone, 120, 600).first()
                 assertEquals(3600L, goals.daily.focusSeconds)
                 assertEquals(3600L, goals.weekly.focusSeconds)
@@ -322,6 +323,7 @@ class StatisticsTest {
             val todo = repository.todoSummary(range).first()
             assertEquals(1321L, todo.focusSeconds)
             assertEquals(mapOf(taskId to 2), todo.taskSessions)
+            assertEquals(mapOf(taskId to 901L), todo.taskSeconds)
             for (filter in listOf(null, taskId)) {
                 val full = repository.statistics(range, filter).first().totals.focusSeconds
                 assertEquals(if (filter == null) 1321L else 901L, full)

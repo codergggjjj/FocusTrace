@@ -9,15 +9,14 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 class FocusRepository(private val sessions: FocusSessionDao, private val distractions: DistractionDao) {
     suspend fun saveManual(id: Long?, date: String, start: String, end: String, taskId: Long?, note: String,
-        allowOverlap: Boolean = false) {
+        allowOverlap: Boolean = false, clearAssociation: Boolean = false) {
         val input = com.focustrace.focus.parseManualFocusInput(date, start, end)
         require(note.length <= 1000) { "备注最多 1000 字" }
-        val title = taskId?.let { requireNotNull(sessions.taskTitle(it)) { "任务已删除，请重新选择" } }
         val memo = note.trim().takeIf { it.isNotEmpty() }
         sessions.saveManualChecked(id, FocusSessionEntity(taskId = taskId, type = 1,
             startTime = input.startMillis, endTime = input.endMillis, plannedSeconds = 0,
             focusSeconds = input.seconds, elapsedMillis = input.seconds * 1000, status = 4,
-            autoBreak = false, autoFocus = false, taskTitleSnapshot = title, source = "MANUAL", note = memo), allowOverlap)
+            autoBreak = false, autoFocus = false, source = "MANUAL", note = memo), allowOverlap, clearAssociation)
     }
     suspend fun deleteManual(id: Long) {
         check(sessions.deleteManual(id) == 1) { "记录不存在或不是手动记录" }

@@ -17,6 +17,7 @@ import com.focustrace.ui.focus.FocusPlaylistDialog
 import com.focustrace.ui.focus.FocusViewModel
 import com.focustrace.ui.theme.FocusTraceTheme
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -90,9 +91,8 @@ class FocusAudioUiTest {
                 }
             }
             compose.waitUntil(5000) { compose.onAllNodesWithText("正在专注").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithTag("focus-audio-toggle").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithTag("focus-audio-previous").assertIsDisplayed()
-            compose.onNodeWithTag("focus-audio-next").assertIsDisplayed()
+            // An unconfigured source has no usable transport controls; its card still opens the source picker.
+            compose.onNodeWithTag("focus-audio-playlist").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("一次只做一件事").assertDoesNotExist()
             compose.onNodeWithTag("focus-audio-import").assertDoesNotExist()
             compose.onNodeWithTag("focus-audio-playlist").performScrollTo().performClick()
@@ -106,6 +106,16 @@ class FocusAudioUiTest {
             compose.onNodeWithTag("focus-audio-source-LOCAL").performClick()
             sourcePicker.assertTextContains("本地音乐", substring = true)
             compose.onNodeWithText("关闭").assertIsDisplayed().performClick()
+            if (runBlocking { container.focusAudioRepository.library.first().tracks.isEmpty() }) {
+                compose.waitUntil(5000) { compose.onAllNodesWithTag("focus-audio-toggle").fetchSemanticsNodes().isEmpty() }
+                compose.onNodeWithTag("focus-audio-previous").assertDoesNotExist()
+                compose.onNodeWithTag("focus-audio-next").assertDoesNotExist()
+                compose.onNodeWithTag("focus-audio-playlist").assertIsDisplayed()
+            } else {
+                compose.onNodeWithTag("focus-audio-toggle").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("focus-audio-previous").assertIsDisplayed()
+                compose.onNodeWithTag("focus-audio-next").assertIsDisplayed()
+            }
             compose.onNodeWithText("正在专注").assertExists()
         } finally {
             compose.runOnIdle { container.externalMusic.select(originalSource) }

@@ -1,6 +1,6 @@
 package com.focustrace.data.local.entity
 import androidx.room.*
-@Entity(tableName = "focus_sessions", foreignKeys = [ForeignKey(entity = TaskEntity::class, parentColumns = ["id"], childColumns = ["taskId"], onDelete = ForeignKey.SET_NULL)], indices = [Index("taskId"), Index("startTime")],)
+@Entity(tableName = "focus_sessions", foreignKeys = [ForeignKey(entity = TaskEntity::class, parentColumns = ["id"], childColumns = ["taskId"], onDelete = ForeignKey.SET_NULL)], indices = [Index("taskId"), Index("startTime"), Index("taskGroupId")],)
 data class FocusSessionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val taskId: Long? = null,
@@ -25,5 +25,6 @@ data class FocusSessionEntity(
     @ColumnInfo(defaultValue = "3000") val backgroundThresholdMillis: Long = 3000,
     @ColumnInfo(defaultValue = "NULL") val taskTitleSnapshot: String? = null,
     @ColumnInfo(defaultValue = "'TIMER'") val source: String = "TIMER",
-    @ColumnInfo(defaultValue = "NULL") val note: String? = null
+    @ColumnInfo(defaultValue = "NULL") val note: String? = null,
+    @ColumnInfo(defaultValue = "NULL") val taskGroupId: String? = null
 )

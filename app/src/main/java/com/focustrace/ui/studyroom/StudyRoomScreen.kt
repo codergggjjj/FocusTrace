@@ -1,16 +1,13 @@
 package com.focustrace.ui.studyroom
 
-import com.focustrace.ui.theme.LocalWarmJournal
+import com.focustrace.ui.components.compactFocusDuration
 
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import com.focustrace.R
@@ -40,7 +37,11 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -130,21 +131,15 @@ internal fun StudyRoomScreen(viewModel: StudyRoomViewModel, onFocus: () -> Unit)
                         }
                     }
                     item {
-                        Button(onClick = { if (savedRoom != null) viewModel.restoreHost() else create = true }, enabled = discovery.wifiAvailable,
-                            modifier = Modifier.fillMaxWidth().testTag("study-room-create")) { Text(savedRoom?.let { "重新进入「$it」" } ?: "创建自习室") }
+                        StudyRoomLobbyActions(savedRoom, lastInvite != null, discovery.wifiAvailable,
+                            onCreate = { if (savedRoom != null) viewModel.restoreHost() else create = true },
+                            onInvite = { inviteText = ""; enteringInvite = true },
+                            onReturn = viewModel::returnToRoom,
+                            onForget = { forgetGuest = true },
+                            onDissolve = { forgetRoom = true },
+                            onNat = { signalInput = ""; natDialog = true })
                     }
                     item {
-                        Row {
-                            TextButton(onClick = { inviteText = ""; enteringInvite = true }) { Text("通过邀请加入") }
-                            if (lastInvite != null) {
-                                TextButton(enabled = discovery.wifiAvailable, onClick = viewModel::returnToRoom) { Text("重返上次房间") }
-                                TextButton(onClick = { forgetGuest = true }) { Text("忘记房间") }
-                            }
-                            if (savedRoom != null) TextButton(onClick = { forgetRoom = true }) { Text("解散我的房间") }
-                        }
-                    }
-                    item {
-                        TextButton(onClick = { signalInput = ""; natDialog = true }) { Text("通过 NAT 穿透加入") }
                         Text("附近的自习室", style = MaterialTheme.typography.titleMedium)
                         val started = remember(discovery.startedAt) { discovery.startedAt?.let {
                             Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(RoomSearchTime)
@@ -189,24 +184,14 @@ internal fun StudyRoomScreen(viewModel: StudyRoomViewModel, onFocus: () -> Unit)
             LazyColumn(Modifier.fillMaxSize().testTag("study-room-joined"),
                 contentPadding = PaddingValues(top = 20.dp, bottom = 84.dp)) {
                 item {
-                    Text(roster.name, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${roster.members.size} / $ROOM_CAPACITY 人在房间", Modifier.weight(1f),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (roster.isHost) invitation?.let { link ->
-                            TextButton(onClick = {
+                    StudyRoomHeader(roster, invitation != null, rtcStatus,
+                        onInvite = {
+                            invitation?.let { link ->
                                 val share = android.content.Intent(android.content.Intent.ACTION_SEND)
                                     .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, link)
                                 context.startActivity(android.content.Intent.createChooser(share, "邀请加入自习室"))
-                            }) { Text("邀请") }
-                        }
-                        TextButton(onClick = { close = true }, modifier = Modifier.testTag("study-room-leave")) {
-                            Text(if (roster.isHost) "关闭自习室" else "离开自习室")
-                        }
-                    }
-                    if (roster.isHost) TextButton(onClick = { signalInput = ""; natDialog = true }) {
-                        Text(if (rtcStatus.isEmpty()) "NAT 穿透邀请" else rtcStatus)
-                    }
+                            }
+                        }, onLeave = { close = true }, onNat = { signalInput = ""; natDialog = true })
                     Text("今日专注排行", Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp), style = MaterialTheme.typography.titleMedium)
                 }
                 items(displayMembers, key = { it.id }) { member ->
@@ -223,22 +208,12 @@ internal fun StudyRoomScreen(viewModel: StudyRoomViewModel, onFocus: () -> Unit)
         }
     }
 
-    if (natDialog) {
+    if (natDialog && (lobby || (state as? StudyRoomState.Joined)?.roster?.isHost == true)) {
         val hosting = (state as? StudyRoomState.Joined)?.roster?.isHost == true
-        AlertDialog(onDismissRequest = { natDialog = false }, title = { Text("NAT 穿透") }, text = {
-            Column {
-                Text("使用 Cloudflare STUN 探测地址，双方通过分享交换连接信息。需要 Wi-Fi，校园网可能限制直连。")
-                if (rtcStatus.isNotEmpty()) Text(rtcStatus)
-                if (hosting && rtcSignal.isNotEmpty()) TextButton(onClick = ::shareSignal) { Text("分享穿透邀请") }
-                if (!hosting || rtcSignal.isNotEmpty()) OutlinedTextField(signalInput, { signalInput = it.take(65536) },
-                    label = { Text(if (hosting) "粘贴对方的连接答复" else "粘贴房主的穿透邀请") }, maxLines = 3)
-                if (hosting && rtcStatus.isNotEmpty()) TextButton(onClick = { viewModel.stopRtc(); natDialog = false }) { Text("关闭穿透通道") }
-            }
-        }, confirmButton = { TextButton(enabled = (hosting && rtcStatus.isEmpty()) || signalInput.isNotBlank(), onClick = {
-            if (hosting && rtcStatus.isEmpty()) viewModel.startRtc()
-            else { viewModel.acceptSignal(signalInput); signalInput = ""; natDialog = false }
-        }) { Text(if (hosting && rtcStatus.isEmpty()) "生成穿透邀请" else "连接") } },
-            dismissButton = { TextButton(onClick = { natDialog = false }) { Text("关闭") } })
+        NatRoomDialog(hosting, hosting || discovery.wifiAvailable, rtcStatus, rtcSignal.isNotEmpty(), signalInput,
+            onInput = { signalInput = it.take(65536) }, onShare = ::shareSignal, onGenerate = viewModel::startRtc,
+            onConnect = { viewModel.acceptSignal(signalInput); signalInput = ""; natDialog = false },
+            onStop = { viewModel.stopRtc(); natDialog = false }, onDismiss = { natDialog = false })
     }
     if (forgetGuest && lobby) AlertDialog(onDismissRequest = { forgetGuest = false },
         title = { Text("忘记上次加入的房间？") }, text = { Text("只移除本机保存的邀请，以后仍可通过新邀请加入。") },
@@ -307,6 +282,105 @@ internal fun StudyRoomScreen(viewModel: StudyRoomViewModel, onFocus: () -> Unit)
 }
 
 @Composable
+internal fun StudyRoomLobbyActions(savedRoom: String?, hasLastInvite: Boolean, wifiAvailable: Boolean,
+    onCreate: () -> Unit, onInvite: () -> Unit, onReturn: () -> Unit, onForget: () -> Unit,
+    onDissolve: () -> Unit, onNat: () -> Unit) {
+    var manage by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Button(onClick = onCreate, enabled = wifiAvailable, modifier = Modifier.fillMaxWidth().testTag("study-room-create")) {
+            Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(savedRoom?.let { "重新进入「$it」" } ?: "创建自习室", maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        OutlinedButton(onClick = onInvite, modifier = Modifier.fillMaxWidth().testTag("study-room-invite-join")) {
+            Text("通过邀请加入")
+        }
+        if (hasLastInvite) OutlinedButton(onClick = onReturn, enabled = wifiAvailable,
+            modifier = Modifier.fillMaxWidth().testTag("study-room-return")) { Text("重返上次房间") }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = onNat, enabled = wifiAvailable, modifier = Modifier.weight(1f).testTag("study-room-nat-join")) {
+                Text("NAT 穿透加入")
+            }
+            if (hasLastInvite || savedRoom != null) Box {
+                TextButton(onClick = { manage = true }, modifier = Modifier.testTag("study-room-manage")) { Text("房间管理") }
+                DropdownMenu(expanded = manage, onDismissRequest = { manage = false }) {
+                    if (hasLastInvite) DropdownMenuItem(text = { Text("忘记上次房间") },
+                        onClick = { manage = false; onForget() }, modifier = Modifier.testTag("study-room-forget"))
+                    if (savedRoom != null) DropdownMenuItem(text = { Text("解散我的房间") },
+                        onClick = { manage = false; onDissolve() }, modifier = Modifier.testTag("study-room-dissolve"))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StudyRoomHeader(roster: RoomRoster, canInvite: Boolean, rtcStatus: String,
+    onInvite: () -> Unit, onLeave: () -> Unit, onNat: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(roster.name, style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(roster.members.size.toString() + " / $ROOM_CAPACITY 人在房间",
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (roster.isHost && canInvite) OutlinedButton(onClick = onInvite,
+                modifier = Modifier.weight(1f).testTag("study-room-invite")) { Text("邀请") }
+            TextButton(onClick = onLeave, modifier = Modifier.testTag("study-room-leave")) {
+                Text(if (roster.isHost) "关闭自习室" else "离开自习室")
+            }
+        }
+        if (roster.isHost) {
+            TextButton(onClick = onNat, modifier = Modifier.testTag("study-room-nat-host")) { Text("NAT 穿透邀请") }
+            if (rtcStatus.isNotEmpty()) Text(rtcStatus, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall)
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+internal fun NatRoomDialog(hosting: Boolean, wifiAvailable: Boolean, status: String, signalReady: Boolean,
+    input: String, onInput: (String) -> Unit, onShare: () -> Unit, onGenerate: () -> Unit,
+    onConnect: () -> Unit, onStop: () -> Unit, onDismiss: () -> Unit) {
+    val generating = hosting && status.isNotEmpty() && !signalReady
+    val generatingFirst = hosting && status.isEmpty()
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (hosting) "NAT 穿透邀请" else "NAT 穿透加入") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (!wifiAvailable) Text("请先连接 Wi-Fi。", color = MaterialTheme.colorScheme.error)
+                Text(when {
+                    generatingFirst -> "1. 生成邀请并分享给同伴。"
+                    generating -> "正在生成邀请，请稍候。"
+                    hosting -> "2. 分享邀请，再粘贴对方的连接答复。"
+                    else -> "1. 粘贴房主邀请。\n2. 将生成的答复发回房主。"
+                }, style = MaterialTheme.typography.bodyMedium)
+                if (status.isNotEmpty()) Surface(shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceVariant) {
+                    Text(status, Modifier.fillMaxWidth().padding(10.dp), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (hosting && signalReady) OutlinedButton(onClick = onShare,
+                    modifier = Modifier.fillMaxWidth().testTag("study-room-nat-share")) { Text("分享穿透邀请") }
+                if (!hosting || signalReady) OutlinedTextField(input, onInput,
+                    modifier = Modifier.fillMaxWidth().testTag("study-room-nat-input"),
+                    label = { Text(if (hosting) "对方的连接答复" else "房主的穿透邀请") }, minLines = 2, maxLines = 3)
+                if (hosting && status.isNotEmpty()) TextButton(onClick = onStop,
+                    modifier = Modifier.fillMaxWidth().testTag("study-room-nat-stop")) { Text("关闭穿透通道") }
+                HorizontalDivider()
+                Text("Cloudflare STUN 可获知网络地址；邀请和答复只分享给信任的同伴。无 TURN 中继，校园网等可能无法直连。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }, confirmButton = {
+            TextButton(enabled = wifiAvailable && (generatingFirst || ((!hosting || signalReady) && input.isNotBlank())),
+                onClick = if (generatingFirst) onGenerate else onConnect,
+                modifier = Modifier.testTag("study-room-nat-confirm")) {
+                Text(if (generatingFirst) "生成邀请" else "连接")
+            }
+        }, dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } })
+}
+
+@Composable
 private fun FocusChoice(title: String, subtitle: String, enabled: Boolean, tag: String, onClick: () -> Unit) {
     Surface(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().testTag(tag),
         shape = MaterialTheme.shapes.medium) {
@@ -347,10 +421,13 @@ private fun ProfileDialog(viewModel: StudyRoomViewModel, profile: RoomProfile, o
     }
     AlertDialog(onDismissRequest = { if (!busy) onDismiss() }, title = { Text("自习室资料") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Avatar(RoomProfile(nickname, avatar), 48)
-                TextButton(onClick = { picker.launch("image/*") }, enabled = !busy) { Text("选择头像") }
-                if (avatar.isNotEmpty()) TextButton(onClick = { avatar = "" }, enabled = !busy) { Text("移除") }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
+                    TextButton(onClick = { picker.launch("image/*") }, enabled = !busy) { Text("选择头像") }
+                    if (avatar.isNotEmpty()) TextButton(onClick = { avatar = "" }, enabled = !busy) { Text("移除") }
+                }
             }
             OutlinedTextField(nickname, { nickname = it.take(NICKNAME_LIMIT) }, singleLine = true,
                 label = { Text("昵称") }, modifier = Modifier.fillMaxWidth())
@@ -385,84 +462,77 @@ private fun Avatar(profile: RoomProfile, size: Int) {
 }
 
 @Composable
-private fun MemberCard(member: RoomMember, rank: Int) {
-    val textInset = 8.dp
-    val alignWithTask = Modifier.padding(start = textInset)
+internal fun MemberCard(member: RoomMember, rank: Int) {
     val status = member.focus.status
     val colors = MaterialTheme.colorScheme
-    val warm = LocalWarmJournal.current
-    val (defaultTone, symbol) = when (status) {
-        RoomStatus.FOCUSING -> Color(0xFF54AA99) to Icons.Outlined.FiberManualRecord
-        RoomStatus.PAUSED -> Color(0xFFD3A756) to Icons.Outlined.Pause
-        RoomStatus.RESTING -> Color(0xFF969AD1) to Icons.Outlined.Bedtime
-        RoomStatus.IDLE -> Color(0xFF8299AE) to Icons.Outlined.RadioButtonUnchecked
-        RoomStatus.DISTRACTED -> Color(0xFFBE8996) to Icons.Outlined.Schedule
+    val (tone, symbol) = when (status) {
+        RoomStatus.FOCUSING -> colors.primary to Icons.Outlined.FiberManualRecord
+        RoomStatus.PAUSED -> colors.secondary to Icons.Outlined.Pause
+        RoomStatus.RESTING -> colors.tertiary to Icons.Outlined.Bedtime
+        RoomStatus.IDLE -> colors.onSurfaceVariant to Icons.Outlined.RadioButtonUnchecked
+        RoomStatus.DISTRACTED -> colors.error to Icons.Outlined.Schedule
     }
-    val tone = if (warm) when (status) {
-        RoomStatus.FOCUSING -> colors.primary
-        RoomStatus.PAUSED -> colors.secondary
-        RoomStatus.RESTING -> colors.tertiary
-        RoomStatus.IDLE -> colors.outline
-        RoomStatus.DISTRACTED -> colors.error
-    } else defaultTone
-    val light = colors.surface.luminance() > .5f
-    val ink = if (warm) colors.primary else if (light) Color(0xFF30698A) else Color(0xFFA3D8F4)
-    val blush = colors.primary.copy(alpha = if (light) .10f else .16f).compositeOver(colors.surface)
-    Row(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(blush, colors.surface)))
-        .heightIn(min = 106.dp).padding(horizontal = 14.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.width(26.dp), contentAlignment = Alignment.Center) {
-            val medal = when (rank) {
-                1 -> Color(0xFFDEAB42)
-                2 -> Color(0xFF96A7BA)
-                3 -> Color(0xFFBF9177)
-                else -> colors.outline
-            }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Surface(shape = MaterialTheme.shapes.small,
-                color = medal.copy(alpha = if (rank <= 3) .32f else .08f).compositeOver(colors.surface)) {
-                Text(rank.toString(), Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                    style = MaterialTheme.typography.labelMedium, color = colors.onSurface)
+                color = if (rank == 1) colors.primaryContainer else colors.surfaceVariant,
+                contentColor = if (rank == 1) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                modifier = Modifier.widthIn(min = 24.dp)) {
+                Box(Modifier.padding(4.dp), contentAlignment = Alignment.Center) {
+                    Text(rank.toString(), style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            Avatar(member.profile, 40)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(member.profile.nickname, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag("study-room-nickname"))
+                if (member.id == HOST_ID) Text("房主", style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(symbol, null, Modifier.size(12.dp), tint = tone)
+                    Text(status.label, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                }
+            }
+            Column(horizontalAlignment = Alignment.End, modifier = Modifier.width(96.dp)) {
+                MemberTodayDuration(member.focus.todaySeconds)
+                Text("今日专注", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             }
         }
-        Avatar(member.profile, 44)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(alignWithTask, verticalAlignment = Alignment.CenterVertically) {
-                Text(member.profile.nickname, Modifier.weight(1f, fill = false), maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
-                    color = colors.onSurface)
-                if (member.id == HOST_ID) Text("房主", Modifier.padding(start = 6.dp),
-                    style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-            }
-            if (status == RoomStatus.IDLE) {
-                Text("今日已专注", alignWithTask, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-            } else {
-                Surface(shape = MaterialTheme.shapes.small,
-                    color = if (warm) colors.tertiaryContainer else if (light) Color(0xFFF0E6FA) else Color(0xFF402F50),
-                    contentColor = if (warm) colors.onTertiaryContainer else if (light) Color(0xFF583673) else Color(0xFFEBD5FF)) {
-                    Text(member.focus.task ?: "自由专注", Modifier.padding(horizontal = textInset, vertical = 3.dp),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold))
-                }
-                MemberElapsed(member, alignWithTask)
-            }
-        }
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text((member.focus.todaySeconds / 60).toString(), Modifier.alignByBaseline(),
-                    style = MaterialTheme.typography.headlineLarge.copy(fontFamily = RoomNumerals, fontSize = 40.sp, letterSpacing = 0.sp,
-                        fontFeatureSettings = "tnum", fontWeight = FontWeight.Medium), color = ink)
-                Text("分钟", Modifier.alignByBaseline(), style = MaterialTheme.typography.labelSmall, color = ink)
-            }
-            Surface(shape = CircleShape, color = tone.copy(alpha = .16f).compositeOver(colors.surface)) {
-                Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(symbol, null, Modifier.size(11.dp), tint = tone.copy(alpha = .4f).compositeOver(colors.onSurface))
-                    Text(status.label, style = MaterialTheme.typography.labelSmall, color = colors.onSurface)
-                }
+        if (status != RoomStatus.IDLE) {
+            Row(Modifier.fillMaxWidth().padding(start = 32.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(member.focus.task ?: "自由专注", Modifier.weight(1f).testTag("study-room-member-task"),
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                MemberElapsed(member, Modifier)
             }
         }
     }
-    HorizontalDivider(color = colors.outlineVariant.copy(alpha = .45f))
+    HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
+}
+
+/** Keep the complete value in the allocated metric column, even at large font scales. */
+@Composable
+private fun MemberTodayDuration(seconds: Long) {
+    val text = compactFocusDuration(seconds)
+    val base = MaterialTheme.typography.titleLarge.copy(fontFamily = RoomNumerals,
+        fontFeatureSettings = "tnum", fontWeight = FontWeight.Medium, letterSpacing = 0.sp)
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Leave a few device pixels beyond the measured glyph advance to avoid intrinsic rounding clipping.
+        val available = (constraints.maxWidth - 4).coerceAtLeast(1)
+        val fitted = remember(text, base, measurer, available) {
+            ((base.fontSize.value.toInt().coerceAtLeast(1)) downTo 1).firstOrNull { size ->
+                !measurer.measure(AnnotatedString(text),
+                    style = base.copy(fontSize = size.sp, lineHeight = (size * 1.22f).sp),
+                    maxLines = 1, softWrap = false, constraints = Constraints(maxWidth = available)).hasVisualOverflow
+            } ?: 1
+        }.sp
+        Text(text, Modifier.fillMaxWidth().testTag("study-room-today-duration"),
+            style = base.copy(fontSize = fitted, lineHeight = fitted * 1.22f),
+            color = MaterialTheme.colorScheme.primary, maxLines = 1, softWrap = false, textAlign = TextAlign.End)
+    }
 }
 
 @Composable

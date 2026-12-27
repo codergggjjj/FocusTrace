@@ -2,7 +2,7 @@
 
 ## 使用方式
 
-在“我的”页面的“应用”区域点击“应用更新”，弹窗显示当前安装版本。点击“查看更新与下载”后，交由手机浏览器打开：
+在“我的”页面的“数据与应用”区域点击“应用更新”，弹窗显示当前安装版本。点击“前往 GitHub 下载”后，交由手机浏览器打开：
 
 [FocusTrace 最新发布](https://github.com/codergggjjj/FocusTrace/releases/latest)
 

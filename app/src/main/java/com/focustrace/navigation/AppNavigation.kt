@@ -1,4 +1,7 @@
 package com.focustrace.navigation
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Alignment
@@ -83,7 +86,15 @@ fun AppNavigation(container: AppContainer) {
         }
     }) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
-            NavHost(controller, startDestination = Tab.TODO.route, modifier = Modifier.fillMaxSize()) {
+            NavHost(controller, startDestination = Tab.TODO.route, modifier = Modifier.fillMaxSize(),
+                enterTransition = {
+                    val betweenTabs = Tab.entries.any { it.route == initialState.destination.route } &&
+                        Tab.entries.any { it.route == targetState.destination.route }
+                    fadeIn(tween(if (betweenTabs) 160 else 200))
+                },
+                exitTransition = { fadeOut(tween(120)) },
+                popEnterTransition = { fadeIn(tween(160)) },
+                popExitTransition = { fadeOut(tween(120)) }) {
                 composable(Tab.TODO.route) {
                     AdaptivePageFrame { wide ->
                         TodoScreen(viewModel(factory = viewModelFactory { initializer { TodoViewModel(container) } }),
@@ -150,7 +161,7 @@ fun AppNavigation(container: AppContainer) {
                 }
                 composable(Tab.PROFILE.route) {
                     PageFrame {
-                        ProfileScreen(viewModel(factory = viewModelFactory { initializer { SettingsViewModel(container.settingsRepository, container.backupRepository) } }),
+                        ProfileScreen(viewModel(factory = viewModelFactory { initializer { SettingsViewModel(container.settingsRepository, container.backupRepository, createSavedStateHandle()) } }),
                             viewModel(factory = viewModelFactory { initializer { MusicLibraryViewModel(container.focusAudioRepository, container.focusAudioPlayer) } }))
                     }
                 }

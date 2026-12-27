@@ -1,31 +1,63 @@
 <!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'"><script>
-let pc, ch, sending = false;
-function fail(){ Bridge.failed(); }
+let pc, ch;
+let localReady=false, gatheringDone=false, signalSent=false, channelOpened=false, failed=false;
+function stage(value){Bridge.stage(value)}
+function fail(reason='unknown'){if(failed)return;failed=true;stage('failed:'+reason);Bridge.failed()}
+function publishSignal(){
+  if(failed || signalSent || !localReady || (!gatheringDone && pc.iceGatheringState!=='complete'))return;
+  const sdp=pc.localDescription?.sdp;
+  if(!sdp)return fail('missing-local-sdp');
+  const candidates=sdp.split(/\r?\n/).filter(line=>line.startsWith('a=candidate:'));
+  const host=candidates.filter(line=>line.includes(' typ host')).length;
+  const srflx=candidates.filter(line=>line.includes(' typ srflx')).length;
+  if(candidates.length===0)return fail('no-ice-candidates');
+  stage('signal:host='+host+',srflx='+srflx);
+  signalSent=true;
+  Bridge.signal(sdp);
+}
 function channel(c){
-  ch=c; c.binaryType='arraybuffer';
-  c.onopen=()=>Bridge.opened();
-  c.onclose=fail; c.onerror=fail;
+  ch=c;c.binaryType='arraybuffer';
+  function opened(){if(failed || channelOpened)return;channelOpened=true;stage('datachannel-open');Bridge.opened()}
+  c.onopen=opened;c.onclose=()=>fail('datachannel-closed');c.onerror=()=>fail('datachannel-error');
   c.onmessage=e=>{
-    if (!(e.data instanceof ArrayBuffer) || e.data.byteLength>16384) return fail();
+    if(!(e.data instanceof ArrayBuffer) || e.data.byteLength>16384)return fail('invalid-message');
     Bridge.received(btoa(String.fromCharCode(...new Uint8Array(e.data))));
   };
+  if(c.readyState==='open')opened();
 }
-async function start(remote){
+async function start(remote,useExternalStun){
+ if(pc)return;
  try {
-  pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.cloudflare.com:3478'}]});
-  pc.onconnectionstatechange=()=>{if(pc.connectionState==='failed')fail()};
-  pc.onicecandidate=e=>{if(!e.candidate)Bridge.signal(pc.localDescription.sdp)};
+  stage('peer-create');
+  pc=new RTCPeerConnection({iceServers:useExternalStun?[{urls:'stun:stun.cloudflare.com:3478'}]:[]});
+  pc.onicegatheringstatechange=()=>{
+    stage('gathering:'+pc.iceGatheringState);
+    if(pc.iceGatheringState==='complete'){gatheringDone=true;publishSignal()}
+  };
+  pc.onicecandidate=e=>{if(!e.candidate){gatheringDone=true;publishSignal()}};
+  pc.onicecandidateerror=e=>stage('candidate-error:'+e.errorCode);
+  pc.oniceconnectionstatechange=()=>stage('ice:'+pc.iceConnectionState);
+  pc.onconnectionstatechange=()=>{
+    stage('connection:'+pc.connectionState);
+    if(pc.connectionState==='failed')fail('connection-failed')
+  };
   if(remote===null){
     channel(pc.createDataChannel('room',{ordered:true}));
+    stage('offer-create');
     await pc.setLocalDescription(await pc.createOffer());
   } else {
     pc.ondatachannel=e=>channel(e.channel);
+    stage('remote-offer');
     await pc.setRemoteDescription({type:'offer',sdp:remote});
+    stage('answer-create');
     await pc.setLocalDescription(await pc.createAnswer());
   }
- }catch(e){fail()}
+  localReady=true;publishSignal();
+ }catch(e){fail('start-'+e.name)}
 }
-async function answer(sdp){try{await pc.setRemoteDescription({type:'answer',sdp})}catch(e){fail()}}
+async function answer(sdp){try{
+  stage('remote-answer');await pc.setRemoteDescription({type:'answer',sdp});stage('answer-applied')
+}catch(e){fail('answer-'+e.name)}}
 function send(data){
  if (!ch || ch.readyState!=='open')return fail();
  try {ch.send(Uint8Array.from(atob(data),c=>c.charCodeAt(0)));

@@ -4,7 +4,7 @@ import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.focustrace.data.local.dao.*
 import com.focustrace.data.local.entity.*
-@Database(entities = [CategoryEntity::class, TaskEntity::class, FocusSessionEntity::class, DistractionEventEntity::class], version = 10, exportSchema = true)
+@Database(entities = [CategoryEntity::class, TaskEntity::class, FocusSessionEntity::class, DistractionEventEntity::class], version = 11, exportSchema = true)
 abstract class FocusTraceDatabase : RoomDatabase() {
     abstract fun taskDao(): TaskDao
     abstract fun categoryDao(): CategoryDao
@@ -12,6 +12,33 @@ abstract class FocusTraceDatabase : RoomDatabase() {
     abstract fun distractionDao(): DistractionDao
     abstract fun backupDao(): BackupDao
     companion object {
+        val Migration10To11 = object : androidx.room.migration.Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tasks ADD COLUMN taskGroupId TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE tasks ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE focus_sessions ADD COLUMN taskGroupId TEXT DEFAULT NULL")
+                db.execSQL("CREATE INDEX index_tasks_taskGroupId ON tasks(taskGroupId)")
+                db.execSQL("CREATE INDEX index_focus_sessions_taskGroupId ON focus_sessions(taskGroupId)")
+                val tasks = db.query("SELECT id, title, repeatParentId FROM tasks").use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) add(com.focustrace.data.repository.TaskIdentity.LegacyTask(
+                            cursor.getLong(0), cursor.getString(1), if (cursor.isNull(2)) null else cursor.getLong(2)))
+                    }
+                }
+                val groups = com.focustrace.data.repository.TaskIdentity.legacyGroups(tasks)
+                groups.byId.forEach { (id, group) ->
+                    db.execSQL("UPDATE tasks SET taskGroupId = ? WHERE id = ?", arrayOf(group, id))
+                }
+                db.query("SELECT id, taskId, taskTitleSnapshot FROM focus_sessions").use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val group = groups.session(if (cursor.isNull(1)) null else cursor.getLong(1),
+                            if (cursor.isNull(2)) null else cursor.getString(2))
+                        if (group != null) db.execSQL("UPDATE focus_sessions SET taskGroupId = ? WHERE id = ?",
+                            arrayOf(group, cursor.getLong(0)))
+                    }
+                }
+            }
+        }
         val Migration9To10 = object : androidx.room.migration.Migration(9, 10) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE tasks ADD COLUMN studyGoalMinutes INTEGER NOT NULL DEFAULT 0")

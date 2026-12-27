@@ -1,6 +1,13 @@
 package com.focustrace.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
@@ -31,7 +38,10 @@ fun BackupDialog(
     onImport: () -> Unit,
     onRestore: () -> Unit,
     onCancelImport: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    recoveryPending: Boolean = false,
+    onCheckRecovery: () -> Unit = {},
+    onExportSafety: (SafetyBackup) -> Unit = {}
 ) {
     AlertDialog(
         onDismissRequest = { if (!busy) { onCancelImport(); onDismiss() } },
@@ -43,16 +53,24 @@ fun BackupDialog(
                     Button(onClick = onExport, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("backup-export")) {
                         Text("导出备份")
                     }
-                    OutlinedButton(onClick = onImport, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("backup-import")) {
+                    if (recoveryPending) OutlinedButton(onClick = onCheckRecovery, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("检查上次恢复状态") }
+                    OutlinedButton(onClick = onImport, enabled = !busy && !recoveryPending, modifier = Modifier.fillMaxWidth().testTag("backup-import")) {
                         Text("从文件恢复")
                     }
                     if (safetyBackups.isNotEmpty()) {
                         Text("恢复前的安全备份", style = MaterialTheme.typography.titleSmall)
                         safetyBackups.forEach { copy ->
-                            OutlinedButton(onClick = { onSafetyBackup(copy) }, enabled = !busy,
-                                modifier = Modifier.fillMaxWidth().testTag("backup-safety-${copy.slot}")) {
-                                Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-                                    .format(Date(copy.preview.createdAt)) + " · ${copy.preview.sessionCount} 条记录")
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                OutlinedButton(onClick = { onSafetyBackup(copy) }, enabled = !busy && !recoveryPending && copy.digest != null,
+                                    modifier = Modifier.weight(1f).testTag("backup-safety-${copy.slot}")) {
+                                    Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+                                        .format(Date(copy.preview.createdAt)) + " · ${copy.preview.sessionCount} 条记录")
+                                }
+                                IconButton(onClick = { onExportSafety(copy) }, enabled = !busy && copy.digest != null,
+                                    modifier = Modifier.size(48.dp).testTag("backup-safety-export-${copy.slot}")) {
+                                    Icon(Icons.Outlined.FileDownload, "导出此安全备份")
+                                }
                             }
                         }
                     }

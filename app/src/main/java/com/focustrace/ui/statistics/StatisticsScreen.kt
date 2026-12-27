@@ -1,5 +1,12 @@
 package com.focustrace.ui.statistics
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,6 +26,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.material.icons.outlined.ArrowDropDown
@@ -32,45 +43,99 @@ import com.focustrace.statistics.*
 import com.focustrace.ui.components.*
 import com.focustrace.ui.theme.LocalWarmJournal
 import com.focustrace.ui.theme.LocalSoftBlue
+import com.focustrace.ui.theme.LocalTraceLayout
 import java.time.*
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 fun StatisticsScreen(viewModel: StatisticsViewModel, wide: Boolean, onReport: (Long) -> Unit) {
     val warm = LocalWarmJournal.current
+    val layout = LocalTraceLayout.current
     val colors = MaterialTheme.colorScheme
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val selection by viewModel.selection.collectAsStateWithLifecycle()
-    val heatmap by viewModel.heatmap.collectAsStateWithLifecycle()
+    val request by viewModel.dashboardRequest.collectAsStateWithLifecycle()
+    val frame by viewModel.dashboardFrame.collectAsStateWithLifecycle()
+    val selection = request.selection
+    val choice by viewModel.chosenTask.collectAsStateWithLifecycle()
+    val interactive = frame?.isCurrent(request) == true && request.filter == choice.filter
+    val displayed = frame?.displayed?.selection ?: selection
+    val cachedDashboard = frame?.value
+    val currentDashboard = cachedDashboard.takeIf { interactive }
+    val heatmapRequest = viewModel.heatmapQuery(request)
+    val heatmapFrame by viewModel.heatmapFrame.collectAsStateWithLifecycle()
+    val heatmap = heatmapFrame.state.takeIf { heatmapFrame.request == heatmapRequest } ?: LoadState.Loading
+    val queryError = frame?.error.takeIf { frame?.requested == request }
+    val loading = !interactive && queryError == null
     var showDate by rememberSaveable { mutableStateOf(false) }
     var showRecords by rememberSaveable { mutableStateOf(false) }
+    var recordMode by rememberSaveable { mutableStateOf("ALL") }
+    var recordTaskKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var recordTaskTitle by rememberSaveable { mutableStateOf("") }
+    fun openRecords(scope: StatisticsRecordScope) {
+        if (!interactive) return
+        viewModel.cancelCsvPreparation()
+        viewModel.clearCsvMessage()
+        recordMode = when (scope) {
+            StatisticsRecordScope.All -> "ALL"
+            StatisticsRecordScope.LongSessions -> "LONG"
+            is StatisticsRecordScope.Task -> "TASK"
+        }
+        recordTaskKey = (scope as? StatisticsRecordScope.Task)?.key
+        recordTaskTitle = (scope as? StatisticsRecordScope.Task)?.title.orEmpty()
+        showRecords = true
+    }
+    val recordScope = when (recordMode) {
+        "LONG" -> StatisticsRecordScope.LongSessions
+        "TASK" -> StatisticsRecordScope.Task(recordTaskKey, recordTaskTitle)
+        else -> StatisticsRecordScope.All
+    }
     var showDetails by rememberSaveable { mutableStateOf(false) }
     var showRules by rememberSaveable { mutableStateOf(false) }
     var editorOpen by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var deletingId by rememberSaveable { mutableStateOf<Long?>(null) }
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
-    val selectedTitle by viewModel.selectedTitle.collectAsStateWithLifecycle()
+    val selectedTitle = choice.title
     val busy by viewModel.saving.collectAsStateWithLifecycle()
     val editError by viewModel.editError.collectAsStateWithLifecycle()
     val overlapWarning by viewModel.manualOverlap.collectAsStateWithLifecycle()
+    val csvExporting by viewModel.csvExporting.collectAsStateWithLifecycle()
+    val csvMessage by viewModel.csvMessage.collectAsStateWithLifecycle()
+    val csvTicket by viewModel.csvPickerTicket.collectAsStateWithLifecycle()
+    val resolver = LocalContext.current.applicationContext.contentResolver
+    val csvCreator = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        viewModel.completeCsvExport(uri) { resolver.openOutputStream(it, "wt") }
+    }
+    LaunchedEffect(csvTicket) {
+        val filename = csvTicket?.let(viewModel::consumeCsvPickerTicket) ?: return@LaunchedEffect
+        try { csvCreator.launch(filename) }
+        catch (_: android.content.ActivityNotFoundException) { viewModel.csvPickerUnavailable() }
+        catch (_: IllegalStateException) { viewModel.csvPickerUnavailable() }
+    }
     val taskList = (tasks as? LoadState.Ready)?.value.orEmpty()
     val listState = rememberLazyGridState()
     if (showDate) PeriodDateDialog(selection, onDismiss = { showDate = false }) {
         viewModel.selectDate(it); showDate = false
     }
-    val summaryState: LoadState<StatisticsSummary> = when (val value = state) {
-        LoadState.Loading -> LoadState.Loading
-        is LoadState.Error -> value
-        is LoadState.Ready -> LoadState.Ready(value.value.current)
+    val summaryState: LoadState<StatisticsSummary> = when {
+        currentDashboard != null -> LoadState.Ready(currentDashboard.current)
+        queryError != null -> LoadState.Error(queryError)
+        else -> LoadState.Loading
     }
-    if (showRecords) StudyRecordsDialog(summaryState, onDismiss = { showRecords = false }, onRetry = viewModel::retry,
+    if (showRecords) StudyRecordsDialog(summaryState, onDismiss = {
+        viewModel.cancelCsvPreparation()
+        showRecords = false
+    }, onRetry = viewModel::retry,
         onAdd = { editingId = null; viewModel.clearEditError(); editorOpen = true },
         onEdit = { editingId = it; viewModel.clearEditError(); editorOpen = true },
-        busy = busy, onDelete = { deletingId = it; viewModel.clearEditError() }) {
+        busy = busy, onDelete = { deletingId = it; viewModel.clearEditError() },
+        scope = recordScope, onClearScope = { openRecords(StatisticsRecordScope.All) },
+        exporting = csvExporting, exportMessage = csvMessage,
+        onExport = { summary -> viewModel.prepareCsvExport(summary, recordScope) }) {
+        viewModel.cancelCsvPreparation()
         showRecords = false; onReport(it)
     }
-    val summary = (state as? LoadState.Ready)?.value?.current
+    val dashboard = currentDashboard
+    val summary = dashboard?.current
     val editedRecord = summary?.sessions?.firstOrNull { it.id == editingId }
     summary?.sessions?.firstOrNull { it.id == deletingId }?.let { record ->
         DeleteFocusRecordDialog(record, busy, editError, onDismiss = { deletingId = null },
@@ -81,10 +146,11 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, wide: Boolean, onReport: (L
         defaultDate = selection.range.start.takeIf { selection.period == StatisticsPeriod.DAY },
         overlapWarning = overlapWarning, onDismissOverlap = viewModel::clearManualOverlap,
         onDismiss = { editorOpen = false; viewModel.clearEditError() },
-        onSave = { date, start, end, task, note, allowOverlap ->
-            viewModel.saveManual(editingId, date, start, end, task, note, allowOverlap) { editorOpen = false }
+        onSave = { date, start, end, task, note, allowOverlap, clearAssociation ->
+            viewModel.saveManual(editingId, date, start, end, task, note, allowOverlap, clearAssociation) { editorOpen = false }
         }, onDelete = { editingId?.let { viewModel.deleteManual(it) { editorOpen = false; editingId = null } } })
-    if (showDetails && summary != null) FocusDetailsDialog(summary) { showDetails = false }
+    if (showDetails && dashboard != null) FocusDetailsDialog(dashboard.current, dashboard.insights,
+        onLongRecords = { showDetails = false; openRecords(StatisticsRecordScope.LongSessions) }) { showDetails = false }
     if (showRules) AlertDialog(onDismissRequest = { showRules = false }, title = { Text("统计说明") },
         text = { Text("只有严格超过 5 分钟的已结束专注才会生成记录并计入统计。") },
         confirmButton = { TextButton(onClick = { showRules = false }) { Text("知道了") } })
@@ -93,11 +159,11 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, wide: Boolean, onReport: (L
             .background(when {
                 LocalSoftBlue.current -> Color.Transparent
                 warm -> colors.background
-                else -> colors.secondaryContainer.copy(alpha = .42f)
+                else -> colors.background
             })
             .testTag("statistics-list"), state = listState,
-        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+        contentPadding = PaddingValues(start = layout.pagePadding, top = 8.dp, end = layout.pagePadding, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(layout.sectionGap.coerceAtMost(12.dp)), horizontalArrangement = Arrangement.spacedBy(layout.sectionGap)) {
         item(key = "header", contentType = "header", span = { GridItemSpan(maxLineSpan) }) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("统计", style = MaterialTheme.typography.headlineMedium)
@@ -121,6 +187,7 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, wide: Boolean, onReport: (L
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     StatisticsPeriod.entries.forEachIndexed { index, period ->
                         SegmentedButton(selected = selection.period == period,
+                            modifier = Modifier.testTag("statistics-period-${period.name}"),
                             colors = periodColors,
                             shape = SegmentedButtonDefaults.itemShape(index, StatisticsPeriod.entries.size), icon = {},
                             onClick = { viewModel.choose(period) }) { Text(period.label) }
@@ -157,58 +224,92 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, wide: Boolean, onReport: (L
                 }
             }
         }
-        when (val value = state) {
-            LoadState.Loading -> item(key = "loading", span = { GridItemSpan(maxLineSpan) }) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (loading || queryError != null) item(key = "switch-status", span = { GridItemSpan(maxLineSpan) }) {
+            if (queryError != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (cachedDashboard != null) "读取失败 · 下方为上一范围数据" else "读取失败 · $queryError", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                    color = colors.error)
+                TextButton(onClick = viewModel::retry) { Text("重试") }
+            } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp).testTag("statistics-switch-progress"))
+                if (cachedDashboard != null) Text("正在切换 · 下方为上一范围数据",
+                    style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             }
-            is LoadState.Error -> item(key = "error", span = { GridItemSpan(maxLineSpan) }) {
-                Column { Text(value.message); TextButton(onClick = viewModel::retry) { Text("重试") } }
+        }
+        if (cachedDashboard == null && loading) item(key = "overview-placeholder", span = { GridItemSpan(maxLineSpan) }) {
+            TraceSurface { Box(Modifier.fillMaxWidth().height(160.dp)) }
+        }
+        cachedDashboard?.let { value ->
+            item(key = "overview", contentType = "overview", span = { GridItemSpan(maxLineSpan) }) {
+                StatisticsPane(interactive) {
+                    StudyOverview(value.current, value.previousFocusSeconds,
+                        onRecords = { openRecords(StatisticsRecordScope.All) }, onDetails = { if (interactive) showDetails = true },
+                        period = displayed.period, insights = value.insights)
+                }
             }
-            is LoadState.Ready -> {
-                item(key = "overview", contentType = "overview", span = { GridItemSpan(maxLineSpan) }) {
-                    StudyOverview(value.value.current, value.value.previousFocusSeconds,
-                        onRecords = { showRecords = true }, onDetails = { showDetails = true }, period = selection.period)
+            if (displayed.period == StatisticsPeriod.WEEK || displayed.period == StatisticsPeriod.YEAR) {
+                trendItem(value.current, displayed.period, wide, interactive)
+            }
+            item(key = "distribution", contentType = "distribution") {
+                StatisticsPane(interactive) {
+                    TaskDistribution(value.current, frame?.displayed ?: displayed) { item ->
+                        openRecords(StatisticsRecordScope.Task(item.statisticsKey, item.title))
+                    }
                 }
-                if (selection.period == StatisticsPeriod.WEEK || selection.period == StatisticsPeriod.YEAR) {
-                    trendItem(value.value.current, selection.period, wide)
-                }
-                item(key = "distribution", contentType = "distribution") { TaskDistribution(value.value.current) }
-                item(key = "rhythm", contentType = "rhythm", span = { GridItemSpan(maxLineSpan) }) {
-                    FocusRhythm(value.value.current)
-                }
-                item(key = "heatmap", contentType = "calendar-timeline", span = { GridItemSpan(maxLineSpan) }) {
-                    val calendar = if (selection.period == StatisticsPeriod.MONTH) {
-                        if (value.value.current.range == selection.range) LoadState.Ready(value.value.current)
-                        else LoadState.Loading
-                    } else heatmap
+            }
+            item(key = "rhythm", contentType = "rhythm", span = { GridItemSpan(maxLineSpan) }) {
+                StatisticsPane(interactive) { FocusRhythm(value.current, value.insights) }
+            }
+            item(key = "heatmap", contentType = "calendar-timeline", span = { GridItemSpan(maxLineSpan) }) {
+                val calendar = if (displayed.period == StatisticsPeriod.MONTH) LoadState.Ready(value.current) else heatmap
+                StatisticsPane(interactive) {
                     FocusCalendarTimeline(
-                        calendar = calendar, summary = value.value.current,
-                        selectedDate = selection.range.start.takeIf { selection.period == StatisticsPeriod.DAY },
-                        wide = wide, onSelectDay = viewModel::viewDay, onRetry = viewModel::retry,
-                        onAdd = { editingId = null; viewModel.clearEditError(); editorOpen = true },
-                        onAll = { showRecords = true },
-                        onEdit = { editingId = it; viewModel.clearEditError(); editorOpen = true },
-                        onReport = onReport
+                        calendar = calendar, summary = value.current,
+                        selectedDate = displayed.range.start.takeIf { displayed.period == StatisticsPeriod.DAY },
+                        wide = wide, onSelectDay = { if (interactive) viewModel.viewDay(it) }, onRetry = viewModel::retry,
+                        onAdd = { if (interactive) { editingId = null; viewModel.clearEditError(); editorOpen = true } },
+                        onAll = { openRecords(StatisticsRecordScope.All) },
+                        onEdit = { if (interactive) { editingId = it; viewModel.clearEditError(); editorOpen = true } },
+                        onReport = { if (interactive) onReport(it) }
                     )
                 }
-                item(key = "current", contentType = "current", span = { GridItemSpan(maxLineSpan) }) {
-                    TextButton(onClick = viewModel::current, modifier = Modifier.fillMaxWidth()) { Text("回到当前${selection.period.unit}") }
-                }
+            }
+            item(key = "current", contentType = "current", span = { GridItemSpan(maxLineSpan) }) {
+                TextButton(onClick = viewModel::current, modifier = Modifier.fillMaxWidth()) { Text("回到当前${selection.period.unit}") }
             }
         }
     }
 }
 
-private fun LazyGridScope.trendItem(summary: StatisticsSummary, period: StatisticsPeriod, wide: Boolean) {
+private fun LazyGridScope.trendItem(summary: StatisticsSummary, period: StatisticsPeriod, wide: Boolean, interactive: Boolean) {
     item(key = "chart", contentType = "chart", span = { GridItemSpan(maxLineSpan) }) {
-        StudyTrend(summary, period, wide)
+        StatisticsPane(interactive) { StudyTrend(summary, period, wide) }
     }
+}
+
+/** Old-range cards stay laid out, but cannot receive clicks or accessibility actions. */
+@Composable
+private fun StatisticsPane(interactive: Boolean, content: @Composable () -> Unit) {
+    val opacity by animateFloatAsState(if (interactive) 1f else .40f,
+        animationSpec = if (interactive) tween(160) else snap(), label = "statistics-frame")
+    val pending = if (interactive) Modifier else Modifier.clearAndSetSemantics { }
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    event.changes.forEach { it.consume() }
+                } while (event.changes.any { it.pressed })
+            }
+        }
+    Box(Modifier.fillMaxWidth().then(pending).graphicsLayer { alpha = opacity }) { content() }
 }
 
 @Composable
 private fun StatisticsTaskFilter(tasks: List<com.focustrace.data.local.entity.TaskEntity>, selectedTitle: String?,
-    onSelect: (String?) -> Unit) {
-    val filters = remember(tasks) { tasks.distinctBy { it.title.trim() } }
+    onSelect: (com.focustrace.data.local.entity.TaskEntity?) -> Unit) {
+    val filters = remember(tasks) {
+        tasks.groupBy { it.taskGroupId ?: it.title.trim().lowercase(java.util.Locale.ROOT) }
+            .values.map { group -> group.minBy { it.id } }
+    }
     var open by rememberSaveable { mutableStateOf(false) }
     TextButton(onClick = { open = true }, modifier = Modifier.widthIn(max = 176.dp).testTag("statistics-filter-menu")) {
         Text(selectedTitle ?: "全部待办", Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -221,7 +322,7 @@ private fun StatisticsTaskFilter(tasks: List<com.focustrace.data.local.entity.Ta
             }
             items(filters, key = { it.id }) { task ->
                 val title = task.title.trim()
-                FilterChoice(title, selectedTitle == title, "statistics-filter-${task.id}") { onSelect(title); open = false }
+                FilterChoice(title, selectedTitle.equals(title, ignoreCase = true), "statistics-filter-${task.id}") { onSelect(task); open = false }
             }
         }
     }, confirmButton = { TextButton(onClick = { open = false }) { Text("关闭") } })

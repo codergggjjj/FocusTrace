@@ -46,21 +46,24 @@ class PomodoroEngine(private val db: FocusTraceDatabase, private val clock: Time
             else -> false
         }
     private fun anchored(s: FocusSessionEntity, at: TimerInstant = clock.snapshot()) = s.copy(anchorWall = at.wall, anchorElapsed = at.elapsed, bootCount = at.boot)
-    private suspend fun taskTitle(taskId: Long?): String = if (taskId == null) "自由专注"
-        else checkNotNull(db.taskDao().getTask(taskId)) { "待办已被删除" }.title
+    private suspend fun task(taskId: Long?) = taskId?.let {
+        checkNotNull(db.taskDao().getTask(it)?.takeUnless { task -> task.archived }) { "任务已删除" }
+    }
     suspend fun start(taskId: Long?, seconds: Long, restSeconds: Long, autoBreak: Boolean, autoFocus: Boolean): Unit = lock.withLock {
         require(seconds in 1..86400 && restSeconds in 1..86400)
         db.withTransaction {
             check(dao.latest()?.status !in listOf(1, 2, 3)) { "已有专注正在进行" }
+            val task = task(taskId)
             dao.insert(anchored(FocusSessionEntity(taskId = taskId, type = 0, startTime = clock.wall(), plannedSeconds = seconds,
-                status = 1, restSeconds = restSeconds, autoBreak = autoBreak, autoFocus = autoFocus, taskTitleSnapshot = taskTitle(taskId))))
+                status = 1, restSeconds = restSeconds, autoBreak = autoBreak, autoFocus = autoFocus, taskTitleSnapshot = task?.title ?: "自由专注", taskGroupId = task?.taskGroupId)))
         }
     }
     suspend fun startStopwatch(taskId: Long?): Unit = lock.withLock {
         db.withTransaction {
             check(dao.latest()?.status !in listOf(1, 2, 3)) { "已有专注正在进行" }
+            val task = task(taskId)
             dao.insert(anchored(FocusSessionEntity(taskId = taskId, type = 1, startTime = clock.wall(), plannedSeconds = 0,
-                status = 1, autoBreak = false, autoFocus = false, taskTitleSnapshot = taskTitle(taskId))))
+                status = 1, autoBreak = false, autoFocus = false, taskTitleSnapshot = task?.title ?: "自由专注", taskGroupId = task?.taskGroupId)))
         }
     }
     private fun focusElapsed(s: FocusSessionEntity) = if (s.type == 1) elapsed(s) else elapsed(s).coerceAtMost(s.plannedSeconds * 1000)
@@ -78,7 +81,7 @@ class PomodoroEngine(private val db: FocusTraceDatabase, private val clock: Time
             dao.update(s)
             if (s.autoFocus) {
                 val next = anchored(FocusSessionEntity(taskId = s.taskId, type = 0, startTime = at.wall, plannedSeconds = s.plannedSeconds,
-                    status = 1, restSeconds = s.restSeconds, autoBreak = s.autoBreak, autoFocus = s.autoFocus, taskTitleSnapshot = s.taskTitleSnapshot), at)
+                    status = 1, restSeconds = s.restSeconds, autoBreak = s.autoBreak, autoFocus = s.autoFocus, taskTitleSnapshot = s.taskTitleSnapshot, taskGroupId = s.taskGroupId), at)
                 s = next.copy(id = dao.insert(next))
             }
         }
@@ -141,10 +144,10 @@ class PomodoroEngine(private val db: FocusTraceDatabase, private val clock: Time
             dao.update(anchored(s.copy(status = 2, elapsedMillis = progress, focusSeconds = progress / 1000), at))
         }
     } }
-    suspend fun resume(): Unit = lock.withLock {
+    suspend fun resume(): Unit = lock.withLock { db.withTransaction {
         val s = dao.latest()
         if (s?.status == 2) dao.update(anchored(s.copy(status = 1)))
-    }
+    } }
     suspend fun finish(): Unit = lock.withLock { db.withTransaction {
         settleDeparture(clock.snapshot())
         val s = dao.latest() ?: return@withTransaction
@@ -153,8 +156,8 @@ class PomodoroEngine(private val db: FocusTraceDatabase, private val clock: Time
             dao.update(s.copy(status = 4, focusSeconds = progress / 1000, elapsedMillis = progress, endTime = clock.wall()))
         } else if (s.status == 3) dao.update(s.copy(status = 4, elapsedMillis = s.plannedSeconds * 1000))
     } }
-    suspend fun rest(): Unit = lock.withLock {
+    suspend fun rest(): Unit = lock.withLock { db.withTransaction {
         val s = dao.latest()
         if (s?.type == 0 && s.status == 4 && s.focusSeconds == s.plannedSeconds) dao.update(anchored(s.copy(status = 3, elapsedMillis = 0)))
-    }
+    } }
 }

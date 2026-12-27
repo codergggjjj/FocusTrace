@@ -5,6 +5,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Timer
+import com.focustrace.ui.components.TraceDialogTitle
+import com.focustrace.focus.formatDuration
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -28,7 +32,7 @@ internal fun EditFocusDurationDialog(initialSeconds: Long, busy: Boolean, error:
         else -> null
     }
     AlertDialog(onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("修改专注时长") },
+        title = { TraceDialogTitle("修改专注时长", Icons.Outlined.Timer) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -41,9 +45,17 @@ internal fun EditFocusDurationDialog(initialSeconds: Long, busy: Boolean, error:
                         singleLine = true, isError = parsedSeconds == null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done))
                 }
-                val message = inputError ?: error
-                Text(message ?: "统计将使用修改后的专注时长。", style = MaterialTheme.typography.bodySmall,
-                    color = if (message != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("修改后", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(total?.let(::formatDuration) ?: "—", style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+                (inputError ?: error)?.let { message ->
+                    Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {

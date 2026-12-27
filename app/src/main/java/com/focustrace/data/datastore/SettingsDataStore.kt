@@ -1,9 +1,15 @@
 package com.focustrace.data.datastore
 import android.content.Context
 import androidx.datastore.preferences.core.*
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
+import org.json.JSONObject
+import org.json.JSONException
+import java.security.MessageDigest
 import java.io.IOException
 import java.time.LocalDate
 import com.focustrace.statistics.StatisticsPeriod
@@ -11,7 +17,7 @@ import com.focustrace.statistics.statisticsRange
 import java.time.ZoneId
 import kotlin.random.Random
 private val Context.settingsStore by preferencesDataStore(name = "settings")
-enum class ThemeMode { SYSTEM, LIGHT, DARK, WARM_JOURNAL, SOFT_BLUE }
+enum class ThemeMode { SYSTEM, LIGHT, DARK, WARM_JOURNAL, SOFT_BLUE, INK_MINIMAL, APRICOT_DAWN, DEEP_SEA, CELADON_MIST, VIOLET_DUSK }
 const val MAX_DAILY_GOAL_MINUTES = 1440
 const val MAX_WEEKLY_GOAL_MINUTES = 10080
 fun validateLearningGoalMinutes(daily: Int, weekly: Int) {
@@ -34,8 +40,58 @@ data class UserSettings(
     val dailyGoalMinutes: Int = 0,
     val weeklyGoalMinutes: Int = 0
 )
-class SettingsDataStore(context: Context) {
-    private val store = context.applicationContext.settingsStore
+/** A private receipt committed atomically with restored preferences, not part of exported settings. */
+internal data class PendingRestore(
+    val operationId: String, val slot: Int, val createdAt: Long, val digest: String,
+    val sourceSlot: Int? = null, val sourceKnown: Boolean = true
+) {
+    fun encode() = JSONObject().put("operationId", operationId).put("slot", slot)
+        .put("createdAt", createdAt).put("digest", digest).apply {
+            if (sourceKnown) put("sourceSlot", sourceSlot ?: JSONObject.NULL)
+        }.toString()
+
+    companion object {
+        fun decode(raw: String): PendingRestore = JSONObject(raw).let {
+            val sourceSlot = if (it.isNull("sourceSlot")) null else {
+                val value = it.get("sourceSlot")
+                require(value is Int && value in 0..1) { "恢复来源无效" }
+                value
+            }
+            val id = it.get("operationId")
+            val slot = it.get("slot")
+            val digest = it.get("digest")
+            val createdAt = when (val value = it.get("createdAt")) {
+                is Int -> value.toLong()
+                is Long -> value
+                else -> throw IllegalArgumentException("恢复时间无效")
+            }
+            require(id is String && slot is Int && digest is String) { "恢复状态无效" }
+            PendingRestore(id, slot, createdAt, digest, sourceSlot, sourceKnown = it.has("sourceSlot"))
+                .also { receipt ->
+                    require(receipt.operationId.isNotBlank() && !receipt.operationId.startsWith("malformed:") &&
+                        receipt.slot in 0..1 && receipt.sourceSlot != receipt.slot &&
+                        receipt.createdAt > 0 && receipt.digest.matches(Regex("[0-9a-f]{64}"))) { "恢复状态无效" }
+                }
+        }
+    }
+}
+
+/** Only malformed raw JSON, not DataStore I/O failure, permits an explicit keep-current token. */
+internal class MalformedRestoreReceipt(raw: String) : IllegalStateException("恢复状态凭据损坏") {
+    val token = "malformed:" + MessageDigest.getInstance("SHA-256")
+        .digest(raw.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+}
+
+private fun decodeReceipt(raw: String): PendingRestore = try {
+    PendingRestore.decode(raw)
+} catch (_: JSONException) {
+    throw MalformedRestoreReceipt(raw)
+} catch (_: IllegalArgumentException) {
+    throw MalformedRestoreReceipt(raw)
+}
+
+class SettingsDataStore internal constructor(private val store: DataStore<Preferences>) {
+    constructor(context: Context) : this(context.applicationContext.settingsStore)
     private object Keys {
         val pomodoro = intPreferencesKey("pomodoro_minutes")
         val rest = intPreferencesKey("break_minutes")
@@ -54,11 +110,11 @@ class SettingsDataStore(context: Context) {
         val backgroundSessionImage = stringPreferencesKey("focus_background_session_image")
         val dailyGoal = intPreferencesKey("daily_goal_minutes")
         val weeklyGoal = intPreferencesKey("weekly_goal_minutes")
+        val pendingRestore = stringPreferencesKey("pending_restore_v1")
         val dailyGoalCelebration = longPreferencesKey("daily_goal_celebration_day")
         val weeklyGoalCelebration = longPreferencesKey("weekly_goal_celebration_start")
     }
-    val settings = store.data.catch { if (it is IOException) emit(emptyPreferences()) else throw it }.map { p ->
-        UserSettings(p[Keys.pomodoro] ?: 25, p[Keys.rest] ?: 5, p[Keys.threshold] ?: 3,
+    private fun decodeSettings(p: Preferences) = UserSettings(p[Keys.pomodoro] ?: 25, p[Keys.rest] ?: 5, p[Keys.threshold] ?: 3,
             p[Keys.autoBreak] ?: true, p[Keys.autoFocus] ?: false, p[Keys.sound] ?: true,
             ThemeMode.entries.firstOrNull { it.name == p[Keys.theme] } ?: ThemeMode.SYSTEM,
             p[Keys.backgroundEnabled] ?: true, p[Keys.backgroundRandom] ?: true,
@@ -67,7 +123,10 @@ class SettingsDataStore(context: Context) {
             p[Keys.backgroundCustomPath],
             (p[Keys.dailyGoal] ?: 0).coerceIn(0, MAX_DAILY_GOAL_MINUTES),
             (p[Keys.weeklyGoal] ?: 0).coerceIn(0, MAX_WEEKLY_GOAL_MINUTES))
-    }
+    val settings = store.data.catch { if (it is IOException) emit(emptyPreferences()) else throw it }.map(::decodeSettings)
+    internal suspend fun strictSettings(): UserSettings = decodeSettings(store.data.first())
+    // The launcher widget retries read failures instead of displaying a default as a saved goal.
+    internal val widgetDailyGoal = store.data.map { decodeSettings(it).dailyGoalMinutes }.distinctUntilChanged()
     suspend fun setDistractionThreshold(seconds: Int) {
         require(seconds in 0..86400)
         store.edit { it[Keys.threshold] = seconds }
@@ -85,29 +144,91 @@ class SettingsDataStore(context: Context) {
     suspend fun setTheme(mode: ThemeMode) {
         store.edit { it[Keys.theme] = mode.name }
     }
-    suspend fun update(value: UserSettings) {
+    private fun validateSettings(value: UserSettings) {
         validateLearningGoalMinutes(value.dailyGoalMinutes, value.weeklyGoalMinutes)
         require(value.pomodoroMinutes in 1..1440 && value.breakMinutes in 1..1440 && value.distractionThreshold in 0..86400)
         require(value.focusBackgroundSelectedId in FocusBackgrounds.ids)
         require(value.focusBackgroundIds.all { it in FocusBackgrounds.ids })
+    }
+    private fun writeSettings(p: MutablePreferences, value: UserSettings) {
+        p[Keys.pomodoro] = value.pomodoroMinutes
+        p[Keys.rest] = value.breakMinutes
+        p[Keys.threshold] = value.distractionThreshold
+        p[Keys.autoBreak] = value.autoStartBreak
+        p[Keys.autoFocus] = value.autoStartFocus
+        p[Keys.sound] = value.soundEnabled
+        p[Keys.theme] = value.darkMode.name
+        p[Keys.dailyGoal] = value.dailyGoalMinutes
+        p[Keys.weeklyGoal] = value.weeklyGoalMinutes
+        p[Keys.backgroundEnabled] = value.focusBackgroundEnabled
+        p[Keys.backgroundRandom] = value.focusBackgroundRandom
+        p[Keys.backgroundIds] = value.focusBackgroundIds
+        p[Keys.backgroundSelectedId] = value.focusBackgroundSelectedId
+        if (value.focusBackgroundCustomPath == null) p.remove(Keys.backgroundCustomPath)
+        else p[Keys.backgroundCustomPath] = value.focusBackgroundCustomPath
+    }
+
+    suspend fun update(value: UserSettings) {
+        validateSettings(value)
+        store.edit { p -> writeSettings(p, value) }
+    }
+
+    // Strict read: a damaged/unreadable receipt must never look like a clear recovery state.
+    internal suspend fun pendingRestore(): PendingRestore? =
+        store.data.first()[Keys.pendingRestore]?.let(::decodeReceipt)
+
+    // Revalidate the malformed receipt in the same atomic edit; do not clear for I/O failures.
+    internal suspend fun acknowledgeMalformedRestore(token: String) {
         store.edit { p ->
-            p[Keys.pomodoro] = value.pomodoroMinutes
-            p[Keys.rest] = value.breakMinutes
-            p[Keys.threshold] = value.distractionThreshold
-            p[Keys.autoBreak] = value.autoStartBreak
-            p[Keys.autoFocus] = value.autoStartFocus
-            p[Keys.sound] = value.soundEnabled
-            p[Keys.theme] = value.darkMode.name
-            p[Keys.dailyGoal] = value.dailyGoalMinutes
-            p[Keys.weeklyGoal] = value.weeklyGoalMinutes
-            p[Keys.backgroundEnabled] = value.focusBackgroundEnabled
-            p[Keys.backgroundRandom] = value.focusBackgroundRandom
-            p[Keys.backgroundIds] = value.focusBackgroundIds
-            p[Keys.backgroundSelectedId] = value.focusBackgroundSelectedId
-            if (value.focusBackgroundCustomPath == null) p.remove(Keys.backgroundCustomPath)
-            else p[Keys.backgroundCustomPath] = value.focusBackgroundCustomPath
+            val raw = p[Keys.pendingRestore] ?: error("恢复状态已变化")
+            val malformed = try {
+                decodeReceipt(raw)
+                error("恢复状态已变化")
+            } catch (e: MalformedRestoreReceipt) { e }
+            check(malformed.token == token) { "恢复状态已变化" }
+            p.remove(Keys.pendingRestore)
         }
     }
+
+    internal suspend fun applyRestore(value: UserSettings, receipt: PendingRestore, expectedId: String?) {
+        validateSettings(value)
+        store.edit { p ->
+            check(p[Keys.pendingRestore]?.let { PendingRestore.decode(it) }?.operationId == expectedId) { "恢复状态已变化" }
+            writeSettings(p, value)
+            p[Keys.pendingRestore] = receipt.encode()
+        }
+    }
+
+    internal suspend fun acknowledgeRestore(id: String) {
+        store.edit { p ->
+            check(p[Keys.pendingRestore]?.let { PendingRestore.decode(it) }?.operationId == id) { "恢复状态已变化" }
+            p.remove(Keys.pendingRestore)
+        }
+    }
+
+    internal suspend fun rollbackRestore(id: String, previous: UserSettings, priorReceipt: PendingRestore?) {
+        validateSettings(previous)
+        store.edit { p ->
+            check(p[Keys.pendingRestore]?.let { PendingRestore.decode(it) }?.operationId == id) { "恢复状态已变化" }
+            writeSettings(p, previous)
+            if (priorReceipt == null) p.remove(Keys.pendingRestore)
+            else p[Keys.pendingRestore] = priorReceipt.encode()
+        }
+    }
+    /** Save only the timer editor's fields; an immediate theme pick never gets rolled back by a stale draft. */
+    suspend fun updateTimerDefaults(pomodoro: Int, rest: Int, threshold: Int,
+        autoBreak: Boolean, autoFocus: Boolean, sound: Boolean) {
+        require(pomodoro in 1..1440 && rest in 1..1440 && threshold in 0..86400)
+        store.edit { p ->
+            p[Keys.pomodoro] = pomodoro
+            p[Keys.rest] = rest
+            p[Keys.threshold] = threshold
+            p[Keys.autoBreak] = autoBreak
+            p[Keys.autoFocus] = autoFocus
+            p[Keys.sound] = sound
+        }
+    }
+
     suspend fun setLearningGoals(daily: Int, weekly: Int) {
         validateLearningGoalMinutes(daily, weekly)
         store.edit { p ->

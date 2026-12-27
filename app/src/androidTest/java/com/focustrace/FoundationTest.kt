@@ -20,9 +20,17 @@ import org.junit.runner.RunWith
 class FoundationTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    private fun captureReport(name: String) {
+        if (androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("capturePolish") != "true") return
+        compose.waitForIdle()
+        val descriptor = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation
+            .executeShellCommand("screencap -p /sdcard/Download/FocusTrace-report-$name.png")
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { it.readBytes() }
+    }
+
     @Test fun manualRecordDefaultsToSelectedStatisticsDay() {
         compose.onAllNodesWithText("统计").onFirst().performClick()
-        compose.onNodeWithText("日").performClick()
+        compose.onNodeWithTag("statistics-period-DAY").performClick()
         compose.onNodeWithContentDescription("上一日").performClick()
         val day = compose.onNodeWithTag("statistics-range").fetchSemanticsNode()
             .config[androidx.compose.ui.semantics.SemanticsProperties.Text].single().text
@@ -170,16 +178,16 @@ class FoundationTest {
     }
 
     @Test fun threeTabsNavigateAndSurviveRecreation() {
-        compose.onNodeWithText("把注意力留给重要的事").assertIsDisplayed()
+        compose.onNodeWithTag("todo-list").assertIsDisplayed()
         compose.onNodeWithText("专注").assertDoesNotExist()
         compose.onAllNodesWithText("统计").onFirst().performClick()
         compose.onNodeWithTag("statistics-range").assertIsDisplayed().assertHasClickAction()
         compose.onAllNodesWithText("我的").onFirst().performClick()
-        compose.onNodeWithText("找到适合自己的专注节奏").assertIsDisplayed()
+        compose.onNodeWithTag("page-title").assertTextEquals("我的").assertIsDisplayed()
         compose.activityRule.scenario.recreate()
-        compose.onNodeWithText("找到适合自己的专注节奏").assertIsDisplayed()
+        compose.onNodeWithTag("page-title").assertTextEquals("我的").assertIsDisplayed()
         compose.onAllNodesWithText("待办").onFirst().performClick()
-        compose.onNodeWithText("把注意力留给重要的事").assertIsDisplayed()
+        compose.onNodeWithTag("todo-list").assertIsDisplayed()
     }
 
     @Test fun studyDateMonthTotalsAndSessionTimesOpenReport() {
@@ -192,7 +200,7 @@ class FoundationTest {
             endTime = instant(14, 11), plannedSeconds = 1800, focusSeconds = 1800, status = 4, taskTitleSnapshot = "上午学习")) }
         try {
             compose.onAllNodesWithText("统计").onFirst().performClick()
-            compose.onNodeWithText("月").performClick()
+            compose.onNodeWithTag("statistics-period-MONTH").performClick()
             compose.onNodeWithTag("statistics-range").performClick()
             compose.onNodeWithText("月份（yyyy-MM）").performTextReplacement("2024-06")
             compose.onNodeWithText("查看").performClick()
@@ -218,8 +226,8 @@ class FoundationTest {
             compose.onNodeWithTag("heat-day-2024-06-12").assertIsSelected()
             compose.onNodeWithTag("statistics-list").performScrollToNode(hasTestTag("study-total"))
             compose.onNodeWithTag("study-total").assertTextEquals("1 小时 0 分")
-            compose.onNodeWithTag("statistics-list").performScrollToNode(hasText("日"))
-            compose.onNodeWithText("日").performClick()
+            compose.onNodeWithTag("statistics-list").performScrollToNode(hasTestTag("statistics-period-DAY"))
+            compose.onNodeWithTag("statistics-period-DAY").performClick()
             compose.onNodeWithTag("statistics-range").performClick()
             compose.onNodeWithText("输入日期").performClick()
             compose.onNodeWithText("日期（yyyy-MM-dd）").performTextReplacement("2024-06-12")
@@ -260,6 +268,13 @@ class FoundationTest {
             compose.onNodeWithTag("自动开始下一轮").performScrollTo().performClick()
             compose.onNodeWithTag("theme-DARK").performScrollTo().performClick()
             compose.activityRule.scenario.recreate()
+            compose.waitUntil(5000) {
+                runBlocking { app.container.settingsRepository.settings.first().darkMode } ==
+                    com.focustrace.data.datastore.ThemeMode.DARK
+            }
+            compose.onNodeWithText("默认番茄分钟").performScrollTo().assertTextContains("42")
+            compose.onNodeWithText("默认休息分钟").performScrollTo().assertTextContains("7")
+            compose.onNodeWithText("分心阈值秒数").performScrollTo().assertTextContains("10")
             compose.onNodeWithText("保存设置").performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithText("保存设置").fetchSemanticsNodes().isEmpty() }
             val saved = runBlocking { app.container.settingsRepository.settings.first() }
@@ -276,24 +291,49 @@ class FoundationTest {
         } finally { runBlocking { app.container.settingsRepository.update(original) } }
     }
 
+    @Test fun settingsCancelDiscardsDraftButKeepsIndependentThemeAfterRecreation() {
+        val app = ApplicationProvider.getApplicationContext<FocusTraceApplication>()
+        val repo = app.container.settingsRepository
+        val original = runBlocking { repo.settings.first() }
+        val mode = if (original.darkMode == com.focustrace.data.datastore.ThemeMode.DARK)
+            com.focustrace.data.datastore.ThemeMode.LIGHT else com.focustrace.data.datastore.ThemeMode.DARK
+        try {
+            compose.onAllNodesWithText("我的").onFirst().performClick()
+            compose.onNodeWithText("编辑设置").performScrollTo().performClick()
+            compose.onNodeWithText("默认番茄分钟").performScrollTo().performTextReplacement("0")
+            compose.onNodeWithTag("自动开始休息").performScrollTo().performClick()
+            compose.onNodeWithTag("theme-${mode.name}").performScrollTo().performClick()
+            compose.activityRule.scenario.recreate()
+            compose.waitUntil(5000) { runBlocking { repo.settings.first().darkMode } == mode }
+            compose.onNodeWithText("默认番茄分钟").performScrollTo().assertTextContains("0")
+            compose.onNodeWithText("保存设置").assertIsNotEnabled()
+            compose.onNodeWithText("取消").performClick()
+            compose.waitUntil(5000) { compose.onAllNodesWithText("保存设置").fetchSemanticsNodes().isEmpty() }
+            assertEquals(original.copy(darkMode = mode), runBlocking { repo.settings.first() })
+            compose.onNodeWithText("编辑设置").performScrollTo().performClick()
+            compose.onNodeWithText("默认番茄分钟").performScrollTo().assertTextContains(original.pomodoroMinutes.toString())
+            compose.onNodeWithText("取消").performClick()
+        } finally { runBlocking { repo.update(original) } }
+    }
+
     @Test fun statisticsPeriodsAndHistorySurviveRecreation() {
         compose.onAllNodesWithText("统计").onFirst().performClick()
-        compose.onNodeWithText("月").performClick()
+        compose.onNodeWithTag("statistics-period-MONTH").performClick()
         compose.onNodeWithContentDescription("下一月").assertIsNotEnabled()
         compose.onNodeWithContentDescription("上一月").performClick()
         val start = java.time.LocalDate.now().withDayOfMonth(1).minusMonths(1)
         val label = "${start.year} 年 ${start.monthValue} 月"
-        compose.waitUntil(5000) { compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5000) { compose.onAllNodes(hasTestTag("statistics-range") and hasText(label)).fetchSemanticsNodes().isNotEmpty() }
         compose.activityRule.scenario.recreate()
-        compose.onNodeWithText(label).assertIsDisplayed()
+        compose.onNodeWithTag("statistics-range").assertIsDisplayed().assertTextEquals(label)
         compose.onNodeWithContentDescription("下一月").assertIsEnabled()
         compose.onNodeWithTag("statistics-list").performScrollToNode(hasText("回到当前月"))
         compose.onNodeWithText("回到当前月").performClick()
         compose.onNodeWithTag("statistics-list").performScrollToIndex(0)
         compose.onNodeWithContentDescription("下一月").assertIsNotEnabled()
-        compose.onNodeWithText("周").performClick()
+        compose.onNodeWithTag("statistics-period-WEEK").performClick()
         compose.onNodeWithContentDescription("上一周").assertIsDisplayed()
-        compose.onNodeWithText("年").performClick()
+        compose.onNodeWithTag("statistics-period-YEAR").performClick()
         compose.onNodeWithContentDescription("下一年").assertIsNotEnabled()
         compose.onNodeWithContentDescription("上一年").performClick()
         compose.onNodeWithTag("statistics-range").assertTextEquals("${java.time.LocalDate.now().year - 1} 年")
@@ -338,10 +378,12 @@ class FoundationTest {
         val taskId = runBlocking {
             app.container.lifecycle.awaitEvents()
             app.container.pomodoro.finish()
-            db.taskDao().insert(TaskEntity(title = "一键开始验证", targetMinutes = 12,
+            db.taskDao().insertAtTop(TaskEntity(title = "一键开始验证", targetMinutes = 12,
                 timerType = timerType, createdAt = 1, updatedAt = 1))
         }
         try {
+        compose.onNodeWithTag("todo-list").performScrollToIndex(0)
+        compose.waitUntil(5000) { compose.onAllNodesWithTag("start-task-$taskId").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("todo-list").performScrollToNode(hasTestTag("start-task-$taskId"))
         compose.onNodeWithTag("start-task-$taskId").performScrollTo().performClick()
         compose.waitUntil(5000) { compose.onAllNodesWithText("正在专注").fetchSemanticsNodes().isNotEmpty() }
@@ -352,15 +394,25 @@ class FoundationTest {
         compose.onNodeWithText("暂停").performScrollTo().performClick()
         compose.waitUntil(5000) { compose.onAllNodesWithText("已暂停").fetchSemanticsNodes().isNotEmpty() }
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        compose.onNodeWithText("返回待办").performScrollTo().performClick()
+        compose.waitUntil(5000) { compose.onAllNodesWithTag("todo-list").fetchSemanticsNodes().isNotEmpty() ||
+            compose.onAllNodesWithText("返回待办").fetchSemanticsNodes().isNotEmpty() }
+        if (compose.onAllNodesWithTag("todo-list").fetchSemanticsNodes().isEmpty()) {
+            compose.onNodeWithText("返回待办").performScrollTo().performClick()
+        }
+        compose.onNodeWithTag("todo-list").assertIsDisplayed()
         val other = TaskEntity(title = "另一个任务", targetMinutes = 5, createdAt = 2, updatedAt = 2)
-        val otherId = runBlocking { db.taskDao().insert(other) }
+        val otherId = runBlocking { db.taskDao().insertAtTop(other) }
         try {
+            // Room emits asynchronously after the insert; wait for the actual new top card.
+            compose.onNodeWithTag("todo-list").performScrollToIndex(0)
+            compose.waitUntil(5000) { compose.onAllNodesWithTag("start-task-$otherId").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("todo-list").performScrollToNode(hasTestTag("start-task-$otherId"))
             compose.onNodeWithTag("start-task-$otherId").performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithText("已有其他计时，请点击「返回计时」处理当前专注或休息。").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("知道了").performClick()
         } finally { runBlocking { db.taskDao().delete(other.copy(id = otherId)) } }
+        compose.onNodeWithTag("todo-list").performScrollToIndex(0)
+        compose.waitUntil(5000) { compose.onAllNodesWithTag("start-task-$taskId").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("todo-list").performScrollToNode(hasTestTag("start-task-$taskId"))
         compose.onNodeWithTag("start-task-$taskId").performScrollTo().performClick()
         compose.waitUntil(5000) { compose.onAllNodesWithText("已暂停").fetchSemanticsNodes().isNotEmpty() }
@@ -424,14 +476,21 @@ class FoundationTest {
     @Test fun pomodoroUiPauseResumeAndFinish() {
         enterRunningFocus()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("暂停").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("focus-timer-value").assertIsDisplayed()
+        captureReport("timer-running")
         compose.onNodeWithText("暂停").performScrollTo().performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("已暂停").fetchSemanticsNodes().isNotEmpty() }
+        captureReport("timer-paused")
         compose.activityRule.scenario.recreate()
         compose.onNodeWithTag("resume-from-pause").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("正在专注").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("结束专注").performClick()
         compose.onNodeWithText("确认结束").performClick()
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("本轮已结束").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("todo-list").fetchSemanticsNodes().isNotEmpty() }
+        val latest = runBlocking { ApplicationProvider.getApplicationContext<FocusTraceApplication>()
+            .container.database.focusSessionDao().latest()!! }
+        assertEquals(4, latest.status)
+        assertTrue(latest.focusSeconds <= 300)
     }
 
     @Test fun stopwatchUiModePauseAndFinish() {
@@ -443,7 +502,11 @@ class FoundationTest {
         compose.onNodeWithTag("resume-from-pause").performClick()
         compose.onNodeWithText("结束专注").performClick()
         compose.onNodeWithText("确认结束").performClick()
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("本轮已结束").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("todo-list").fetchSemanticsNodes().isNotEmpty() }
+        val latest = runBlocking { ApplicationProvider.getApplicationContext<FocusTraceApplication>()
+            .container.database.focusSessionDao().latest()!! }
+        assertEquals(4, latest.status)
+        assertTrue(latest.focusSeconds <= 300)
         compose.onNodeWithText("开始休息").assertDoesNotExist()
     }
 
@@ -455,6 +518,14 @@ class FoundationTest {
             compose.waitUntil(5_000) { compose.onAllNodesWithText("分心判定：${original.distractionThreshold} 秒").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("分心判定：${original.distractionThreshold} 秒").performScrollTo().performClick()
             compose.onNodeWithText("宽松 · 10 秒").performClick()
+            compose.onNodeWithText("锁屏、息屏、暂停和休息；开启「用手机学习」后切换应用。").assertExists()
+            captureReport("threshold")
+            compose.onNodeWithText("自定义秒数").performTextReplacement("86400")
+            compose.onNodeWithText("保存判定时间").assertIsEnabled()
+            compose.onNodeWithText("自定义秒数").performTextReplacement("86401")
+            compose.onNodeWithText("保存判定时间").assertIsNotEnabled()
+            compose.onNodeWithText("自定义秒数").performTextReplacement("123456789")
+            compose.onNodeWithText("保存判定时间").assertIsNotEnabled()
             compose.onNodeWithText("自定义秒数").performTextReplacement("-1")
             compose.onNodeWithText("保存判定时间").assertIsNotEnabled()
             compose.onNodeWithText("自定义秒数").performTextReplacement("10")
@@ -472,27 +543,40 @@ class FoundationTest {
         val sessionId = runBlocking {
             app.container.lifecycle.awaitEvents()
             app.container.pomodoro.finish()
-            val id = db.focusSessionDao().insert(FocusSessionEntity(type = 0, startTime = 1000000, endTime = 4403000,
+            val base = java.time.LocalDate.now().minusDays(1).atTime(14, 0)
+                .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            val id = db.focusSessionDao().insert(FocusSessionEntity(type = 0, startTime = base, endTime = base + 3403000,
                 plannedSeconds = 3000, focusSeconds = 3000, status = 4, taskTitleSnapshot = "报告样例", distractionCount = 3, distractionSeconds = 403))
-            db.distractionDao().insert(DistractionEventEntity(sessionId = id, backgroundTime = 1751000, foregroundTime = 1822000, durationSeconds = 71))
-            db.distractionDao().insert(DistractionEventEntity(sessionId = id, backgroundTime = 2635000, foregroundTime = 2930000, durationSeconds = 295))
-            db.distractionDao().insert(DistractionEventEntity(sessionId = id, backgroundTime = 3666000, foregroundTime = 3703000, durationSeconds = 37))
+            db.distractionDao().insert(DistractionEventEntity(sessionId = id, backgroundTime = base + 751000, foregroundTime = base + 822000, durationSeconds = 71))
+            db.distractionDao().insert(DistractionEventEntity(sessionId = id, backgroundTime = base + 1635000, foregroundTime = base + 1930000, durationSeconds = 295))
+            db.distractionDao().insert(DistractionEventEntity(sessionId = id, backgroundTime = base + 2666000, foregroundTime = base + 2703000, durationSeconds = 37))
             id
         }
         try {
-            compose.waitUntil(5000) { compose.onAllNodesWithText("查看专注报告").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("查看专注报告").performClick()
+            compose.waitUntil(5000) { compose.onAllNodesWithText("专注报告").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("专注报告").performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithText("报告样例").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("report-list").performScrollToNode(hasTestTag("report-focus-percent"))
             compose.onNodeWithTag("report-focus-percent").assertTextEquals("88%")
             compose.onNodeWithTag("report-list").performScrollToNode(hasText("查看分心记录"))
             compose.onNodeWithText("查看分心记录").assertIsDisplayed()
+            compose.onNodeWithTag("report-focus-progress").assertExists()
+            compose.onNodeWithTag("report-list").performScrollToIndex(0)
+            captureReport("overview")
+            compose.onNodeWithTag("report-list").performScrollToNode(hasText("查看分心记录"))
+            compose.onNodeWithText("查看分心记录").performClick()
+            compose.onNodeWithText("共 3 次").assertExists()
+            compose.onNode(hasText("6 分钟 43 秒") and hasAnyAncestor(hasTestTag("distraction-history-list"))).assertExists()
+            compose.onNodeWithText("第 1 次").assertExists()
+            captureReport("distraction")
+            compose.onNodeWithText("关闭").performClick()
             compose.activityRule.scenario.recreate()
             compose.onNodeWithText("专注报告").assertIsDisplayed()
             compose.onNodeWithTag("report-list").performScrollToNode(hasTestTag("report-focus-percent"))
             compose.onNodeWithTag("report-focus-percent").assertTextEquals("88%")
             compose.onNodeWithText("返回待办").performClick()
-            compose.onNodeWithText("查看专注报告").assertIsDisplayed()
+            compose.onNodeWithTag("todo-list").assertIsDisplayed()
+            compose.onNodeWithText("专注报告").assertIsDisplayed()
         } finally {
             runBlocking { db.focusSessionDao().getSession(sessionId)?.let { db.focusSessionDao().delete(it) } }
         }
@@ -503,7 +587,11 @@ class FoundationTest {
         runBlocking {
             app.container.lifecycle.awaitEvents()
             app.container.pomodoro.finish()
-            app.container.pomodoro.start(null, 8, 60, true, false)
+            app.container.pomodoro.start(null, 301, 60, true, false)
+            val dao = app.container.database.focusSessionDao()
+            val timer = requireNotNull(dao.latest())
+            // Keep a valid >5-minute session; simulate already elapsed time so the UI test does not wait 5 minutes.
+            dao.update(timer.copy(elapsedMillis = 293_000L, focusSeconds = 293L, startTime = timer.startTime - 293_000L))
         }
         try {
             openRunningFocus()
@@ -512,7 +600,9 @@ class FoundationTest {
             compose.onNodeWithText("返回待办").performClick()
             openRunningFocus()
             compose.onNodeWithText("正在休息").assertIsDisplayed()
-            compose.onNodeWithText("查看专注报告").assertIsDisplayed()
+            val session = runBlocking { app.container.database.focusSessionDao().latest()!! }
+            assertEquals(3, session.status)
+            assertEquals(301L, session.focusSeconds)
         } finally { runBlocking { app.container.pomodoro.finish() } }
     }
 

@@ -111,4 +111,31 @@ class RepeatingTaskTest {
         old.getJSONArray("tasks").getJSONObject(0).apply { remove("repeatLastDate");remove("repeatParentId");remove("repeatDate") }
         assertNull(BackupFormat.decode(old.toString(),null).tasks.single().repeatLastDate)
     }
+
+    @Test fun rolledBackCursorNeverDuplicatesExistingOccurrenceOrBlocksOtherTemplates() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), FocusTraceDatabase::class.java).build()
+        try {
+            val dao = db.taskDao()
+            val date = LocalDate.of(2026, 12, 26)
+            val rule = TaskEntity(title = "Reading", repeatType = "DAILY", targetMinutes = 25,
+                createdAt = 1, updatedAt = 1, repeatLastDate = date.minusDays(1).toString())
+            val a = dao.insert(rule.copy(title = "Existing"))
+            val archived = dao.insert(rule.copy(title = "Archived"))
+            val complete = dao.insert(rule.copy(title = "Complete"))
+            val independent = dao.insert(rule.copy(title = "Other"))
+            val duplicateRoot = dao.insert(rule.copy(title = "Existing"))
+            val occurrence = rule.copy(repeatType = "NONE", repeatLastDate = null, repeatDate = date.toString())
+            // The existing copy may have belonged to another equivalent template.
+            dao.insert(occurrence.copy(title = "Existing", repeatParentId = duplicateRoot))
+            dao.insert(occurrence.copy(title = "Archived", repeatParentId = archived, archived = true))
+            dao.insert(occurrence.copy(title = "Complete", repeatParentId = complete, completed = true))
+            repeat(2) { dao.refreshRepeats(date, 10L + it) }
+            val children = db.backupDao().tasks().filter { it.repeatDate == date.toString() }
+            assertEquals(4, children.size)
+            assertEquals(setOf(duplicateRoot, archived, complete, independent), children.mapNotNull { it.repeatParentId }.toSet())
+            for (id in listOf(a, archived, complete, independent, duplicateRoot)) {
+                assertEquals(date.toString(), dao.getTask(id)!!.repeatLastDate)
+            }
+        } finally { db.close() }
+    }
 }

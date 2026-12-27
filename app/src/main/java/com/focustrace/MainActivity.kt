@@ -7,6 +7,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.LaunchedEffect
+import com.focustrace.data.repository.BackupRecoveryState
+import com.focustrace.ui.settings.BackupRecoveryDialog
 import androidx.compose.runtime.SideEffect
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.luminance
@@ -34,6 +40,11 @@ class MainActivity : ComponentActivity() {
                 initializer { SettingsViewModel(container.settingsRepository, container.backupRepository) }
             })
             val settings by settingsViewModel.uiState.collectAsStateWithLifecycle()
+            val recovery by settingsViewModel.backupRecovery.collectAsStateWithLifecycle()
+            val recoveryBusy by settingsViewModel.busy.collectAsStateWithLifecycle()
+            val recoveryMessage by settingsViewModel.backupMessage.collectAsStateWithLifecycle()
+            var dismissedRecovery by rememberSaveable { mutableStateOf<String?>(null) }
+            LaunchedEffect(Unit) { settingsViewModel.checkBackupRecovery() }
             val mode = (settings as? LoadState.Ready)?.value?.darkMode ?: ThemeMode.SYSTEM
             FocusTraceTheme(mode) {
                 val lightBars = MaterialTheme.colorScheme.background.luminance() > 0.5f
@@ -44,6 +55,19 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 AppNavigation(container)
+                val recoveryKey = when (val current = recovery) {
+                    is BackupRecoveryState.Pending -> current.id
+                    is BackupRecoveryState.Malformed -> current.token
+                    BackupRecoveryState.ReadFailed -> "read-failed"
+                    else -> null
+                }
+                if (recoveryKey != null && recoveryKey != dismissedRecovery) {
+                    BackupRecoveryDialog(recovery, recoveryBusy, recoveryMessage,
+                        onKeep = settingsViewModel::keepCurrentAfterRecovery,
+                        onRestore = settingsViewModel::restorePendingCheckpoint,
+                        onRetry = settingsViewModel::checkBackupRecovery,
+                        onDismiss = { dismissedRecovery = recoveryKey })
+                }
             }
         }
         requestNotificationPermission()

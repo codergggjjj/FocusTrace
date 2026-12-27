@@ -45,7 +45,7 @@ internal fun FocusAudioControls(viewModel: FocusViewModel, immersive: Boolean, f
         else external.title?.takeIf { it.isNotBlank() } ?: external.source.label
     val subtitle = if (useLocal) when {
         state.playback.switching || state.playback.preparing -> "正在加载…"
-        state.library.tracks.isEmpty() -> "在设置中批量导入音乐"
+        state.library.tracks.isEmpty() -> "暂无曲目 · 在设置中导入"
         state.playback.playing -> "列表循环 · 共 ${state.library.tracks.size} 首"
         else -> "已暂停 · 共 ${state.library.tracks.size} 首"
     } else when {
@@ -54,6 +54,7 @@ internal fun FocusAudioControls(viewModel: FocusViewModel, immersive: Boolean, f
         !external.connected -> "请先在${external.source.label}中播放歌曲"
         else -> listOfNotNull(external.artist?.takeIf { it.isNotBlank() }, external.source.label).joinToString(" · ")
     }
+    val showTransport = if (useLocal) state.library.tracks.isNotEmpty() else external.connected
     val playing = if (useLocal) state.playback.foregroundActive else external.playing
     val localCanPlay = state.playback.canPlay && !state.playback.switching
     val localCanSwitch = localCanPlay && state.library.tracks.size > 1
@@ -65,9 +66,14 @@ internal fun FocusAudioControls(viewModel: FocusViewModel, immersive: Boolean, f
     Surface(shape = MaterialTheme.shapes.large,
         color = if (immersive) Color.Black.copy(alpha = 0.42f) else MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Surface(color = if (immersive) Color.White.copy(alpha = .12f) else MaterialTheme.colorScheme.secondaryContainer,
+                    shape = MaterialTheme.shapes.medium) {
+                    Icon(Icons.Outlined.MusicNote, null, Modifier.padding(10.dp).size(22.dp),
+                        tint = if (immersive) foreground else MaterialTheme.colorScheme.onSecondaryContainer)
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(title, color = foreground,
                         style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(subtitle, color = secondary, style = MaterialTheme.typography.bodySmall,
@@ -77,7 +83,7 @@ internal fun FocusAudioControls(viewModel: FocusViewModel, immersive: Boolean, f
                     Icon(Icons.AutoMirrored.Outlined.QueueMusic, contentDescription = "播放列表", tint = foreground)
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+            if (showTransport) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = viewModel::previousAudio, enabled = canPrevious,
                     modifier = Modifier.size(48.dp).testTag("focus-audio-previous")) {
@@ -86,6 +92,10 @@ internal fun FocusAudioControls(viewModel: FocusViewModel, immersive: Boolean, f
                 }
                 FilledTonalIconButton(onClick = viewModel::toggleAudio,
                     enabled = canToggle,
+                    colors = if (immersive) IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = Color.White.copy(alpha = .9f), contentColor = Color.Black,
+                        disabledContainerColor = Color.White.copy(alpha = .14f), disabledContentColor = Color.White.copy(alpha = .44f))
+                    else IconButtonDefaults.filledTonalIconButtonColors(),
                     modifier = Modifier.size(48.dp).testTag("focus-audio-toggle")) {
                     Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                         contentDescription = if (playing) "暂停音乐" else "播放音乐")

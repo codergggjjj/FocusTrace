@@ -15,7 +15,20 @@ import java.net.Socket
 /** One manually signalled, ordered ICE data channel carrying the existing TLS byte stream. */
 @SuppressLint("SetJavaScriptEnabled")
 internal class RoomRtc(context: Context, val invite: RoomInvite, private val offer: String?,
-    private val onConnected: (Socket) -> Unit, private val onFailure: () -> Unit) {
+    private val onConnected: (Socket) -> Unit, private val onFailure: () -> Unit,
+    private val useExternalStun: Boolean) {
+    constructor(context: Context, invite: RoomInvite, offer: String?, onConnected: (Socket) -> Unit,
+        onFailure: () -> Unit) : this(context, invite, offer, onConnected, onFailure, true)
+
+    private var started = false
+    private var bridgeStarted = false
+    @Volatile internal var lastStage = "webview-created"
+        private set
+
+    private fun stage(value: String) {
+        lastStage = value.take(96)
+        android.util.Log.d("FocusTraceRtc", (if (offer == null) "host " else "guest ") + lastStage)
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val view = WebView(context)
     private val incoming = Channel<ByteArray>(128)
@@ -39,18 +52,26 @@ internal class RoomRtc(context: Context, val invite: RoomInvite, private val off
                     .put("invite", invite.text).put("sdp", sdp).toString()
                 status.value = if (offer == null) "分享邀请，等待对方的答复" else "请将连接答复发给房主"
             } }
-            @JavascriptInterface fun opened() { scope.launch { bridge() } }
+            @JavascriptInterface fun stage(value: String) { this@RoomRtc.stage(value) }
+            @JavascriptInterface fun opened() { scope.launch {
+                if (!closed && !bridgeStarted) { bridgeStarted = true; bridge() }
+            } }
             @JavascriptInterface fun failed() { scope.launch { fail() } }
             @JavascriptInterface fun sent() { ack.trySend(Unit) }
             @JavascriptInterface fun received(data: String) {
-                if (data.length > 22000 || incoming.trySend(Base64.decode(data, Base64.NO_WRAP)).isFailure)
-                    scope.launch { fail() }
+                val accepted = try {
+                    data.length <= 22000 && incoming.trySend(Base64.decode(data, Base64.NO_WRAP)).isSuccess
+                } catch (_: IllegalArgumentException) { false }
+                if (!accepted) scope.launch { fail() }
             }
         }, "Bridge")
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest) = true
             override fun onPageFinished(v: WebView, url: String) {
-                if (!closed) js("start(" + (offer?.let(JSONObject::quote) ?: "null") + ")")
+                if (closed || started) return
+                started = true
+                stage("page-loaded")
+                js("start(" + (offer?.let(JSONObject::quote) ?: "null") + ",$useExternalStun)")
             }
         }
         view.loadDataWithBaseURL("https://room.invalid/", context.assets.open("room-rtc.html").bufferedReader().use { it.readText() },
@@ -61,6 +82,7 @@ internal class RoomRtc(context: Context, val invite: RoomInvite, private val off
     private fun js(code: String) = view.evaluateJavascript(code, null)
 
     private suspend fun bridge() {
+        stage(if (offer == null) "host-socket-connecting" else "guest-socket-creating")
         try {
             val stream = if (offer == null) {
                 Socket().also { socket = it; withContext(Dispatchers.IO) { it.connect(InetSocketAddress(invite.address(), invite.port), 5000) } }
@@ -79,19 +101,28 @@ internal class RoomRtc(context: Context, val invite: RoomInvite, private val off
                 onConnected(pair.first)
                 pair.second
             }
+            stage("socket-bridge-ready")
             timeout.cancel()
             status.value = "穿透通道已连接"
             coroutineScope {
+                // Closing the socket unblocks the opposite, potentially blocking I/O direction.
                 launch(Dispatchers.IO) {
-                    for (bytes in incoming) stream.getOutputStream().write(bytes)
+                    try {
+                        for (bytes in incoming) stream.getOutputStream().write(bytes)
+                    } finally { stream.closeQuietly() }
                 }
-                val buf = ByteArray(8192)
-                while (isActive) {
-                    val n = withContext(Dispatchers.IO) { stream.getInputStream().read(buf) }
-                    if (n < 0) throw IOException()
-                    js("send('" + Base64.encodeToString(buf, 0, n, Base64.NO_WRAP) + "')")
-                    ack.receive()
-                }
+                try {
+                    val buf = ByteArray(8192)
+                    while (isActive) {
+                        val n = withContext(Dispatchers.IO) { stream.getInputStream().read(buf) }
+                        if (n < 0) throw IOException()
+                        js("send('" + Base64.encodeToString(buf, 0, n, Base64.NO_WRAP) + "')")
+                        if (withTimeoutOrNull(30_000) { ack.receive(); true } != true) {
+                            stage("send-ack-timeout")
+                            throw IOException("WebRTC acknowledgement timeout")
+                        }
+                    }
+                } finally { stream.closeQuietly() }
             }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { fail() }

@@ -46,7 +46,6 @@ internal fun AppUpdateEntry() {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("当前版本：$version", style = MaterialTheme.typography.titleSmall)
-                Text("在 GitHub 查看最新版本、更新说明并下载 APK。")
                 Text("下载后直接覆盖安装，保留学习数据。请勿卸载旧版。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -63,7 +62,7 @@ internal fun AppUpdateEntry() {
                 } catch (_: SecurityException) {
                     error = "浏览器打开受限，请检查设备设置后重试。"
                 }
-            }) { Text("查看更新与下载") }
+            }) { Text("前往 GitHub 下载") }
         },
         dismissButton = { TextButton(onClick = { showing = false }) { Text("关闭") } }
     )

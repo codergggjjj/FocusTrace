@@ -12,7 +12,7 @@ import com.focustrace.data.repository.*
 class AppContainer(context: Context) {
     val applicationContext: Context = context.applicationContext
     val database = Room.databaseBuilder(applicationContext, FocusTraceDatabase::class.java, "focustrace.db")
-        .addMigrations(FocusTraceDatabase.Migration1To2, FocusTraceDatabase.Migration2To3, FocusTraceDatabase.Migration3To4, FocusTraceDatabase.Migration4To5, FocusTraceDatabase.Migration5To6, FocusTraceDatabase.Migration6To7, FocusTraceDatabase.Migration7To8, FocusTraceDatabase.Migration8To9, FocusTraceDatabase.Migration9To10).build()
+        .addMigrations(FocusTraceDatabase.Migration1To2, FocusTraceDatabase.Migration2To3, FocusTraceDatabase.Migration3To4, FocusTraceDatabase.Migration4To5, FocusTraceDatabase.Migration5To6, FocusTraceDatabase.Migration6To7, FocusTraceDatabase.Migration7To8, FocusTraceDatabase.Migration8To9, FocusTraceDatabase.Migration9To10, FocusTraceDatabase.Migration10To11).build()
     private val clock = com.focustrace.focus.AndroidTimerClock(context)
     val pomodoro = com.focustrace.focus.PomodoroEngine(database, clock)
     val taskRepository = TaskRepository(database.taskDao())
@@ -31,6 +31,12 @@ class AppContainer(context: Context) {
         database.focusSessionDao().observeLatest(), focusAudioPlayer::stop)
     init {
         focusAudioPlayer.localSelected = { externalMusic.state.value.source == com.focustrace.focus.MusicSource.LOCAL }
+    }
+    internal val focusWidget by lazy {
+        com.focustrace.widget.FocusWidgetUpdater(applicationContext, { statisticsRepository.focusSeconds(it) },
+            settingsRepository.widgetDailyGoal,
+            database.focusSessionDao().observeLatest().map { it?.status?.takeIf { status -> status in 1..3 } }
+                .distinctUntilChanged())
     }
     internal val focusStarter = com.focustrace.focus.FocusStarter(this)
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)

@@ -5,7 +5,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -35,19 +38,41 @@ import java.time.format.DateTimeFormatter
 
 @Composable
 internal fun StudyRecordsDialog(state: LoadState<StatisticsSummary>, onDismiss: () -> Unit, onRetry: () -> Unit,
-    onAdd: () -> Unit, onEdit: (Long) -> Unit, busy: Boolean, onDelete: (Long) -> Unit, onReport: (Long) -> Unit) {
-    DetailWindow("专注记录", "关闭记录", onDismiss) {
-        FilledTonalButton(onClick = onAdd) { Text("手动添加记录") }
+    onAdd: () -> Unit, onEdit: (Long) -> Unit, busy: Boolean, onDelete: (Long) -> Unit,
+    scope: StatisticsRecordScope = StatisticsRecordScope.All, onClearScope: () -> Unit = {},
+    exporting: Boolean = false, exportMessage: String? = null, onExport: (StatisticsSummary) -> Unit = {},
+    onReport: (Long) -> Unit) {
+    val title = when (scope) {
+        StatisticsRecordScope.All -> "专注记录"
+        StatisticsRecordScope.LongSessions -> "长段专注记录"
+        is StatisticsRecordScope.Task -> "${scope.title} · 专注记录"
+    }
+    DetailWindow(title, "关闭记录", onDismiss) {
+        val current = (state as? LoadState.Ready)?.value
+        val records = remember(current, scope) { current?.recordsIn(scope).orEmpty() }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (scope == StatisticsRecordScope.All) FilledTonalButton(onClick = onAdd) { Text("手动添加记录") }
+            else TextButton(onClick = onClearScope) { Text("查看全部记录") }
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = { current?.let(onExport) },
+                enabled = !busy && !exporting && current != null && records.isNotEmpty(),
+                modifier = Modifier.size(48.dp).testTag("statistics-export-csv")) {
+                if (exporting) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                else Icon(Icons.Outlined.FileDownload, "导出 CSV")
+            }
+        }
+        exportMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant) }
         when (state) {
             LoadState.Loading -> CircularProgressIndicator()
             is LoadState.Error -> { Text(state.message); TextButton(onClick = onRetry) { Text("重试") } }
             is LoadState.Ready -> {
                 val summary = state.value
                 val formatter = remember(summary.range.zone) { DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(summary.range.zone) }
-                Text("${summary.range.start} · ${summary.sessions.size} 条记录 · 按开始时间升序", style = MaterialTheme.typography.bodySmall)
+                Text("${summary.range.start} · ${records.size} 条记录 · 按开始时间升序", style = MaterialTheme.typography.bodySmall)
                 LazyColumn(Modifier.weight(1f).testTag("statistics-records"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (summary.sessions.isEmpty()) item { Text("暂无专注记录") }
-                    items(summary.sessions, key = { it.id }, contentType = { "session" }) { session ->
+                    if (records.isEmpty()) item { Text("暂无专注记录") }
+                    items(records, key = { it.id }, contentType = { "session" }) { session ->
                         TraceCard(Modifier.testTag("study-session-${session.id}").clickable {
                             if (session.source == "MANUAL") onEdit(session.id) else onReport(session.id)
                         }) {
@@ -58,7 +83,7 @@ internal fun StudyRecordsDialog(state: LoadState<StatisticsSummary>, onDismiss: 
                                     else MaterialTheme.colorScheme.onSurfaceVariant)
                                 DeleteFocusRecordButton(session, !busy) { onDelete(session.id) }
                             }
-                            Text(session.taskTitleSnapshot ?: "自由专注 / 原待办不可用", style = MaterialTheme.typography.titleMedium)
+                            Text(summary.displayRecordTitle(session), style = MaterialTheme.typography.titleMedium)
                             val portion = session.focusSecondsBetween(summary.range.startMillis, summary.range.endMillis)
                             if (portion != session.focusSeconds) {
                                 Text("本期计入 ${compactDuration(portion)} · 以下为整轮记录", style = MaterialTheme.typography.bodySmall)
@@ -76,17 +101,59 @@ internal fun StudyRecordsDialog(state: LoadState<StatisticsSummary>, onDismiss: 
 }
 
 @Composable
-internal fun FocusDetailsDialog(summary: StatisticsSummary, onDismiss: () -> Unit) {
+internal fun FocusDetailsDialog(summary: StatisticsSummary, insights: FocusInsights, onLongRecords: () -> Unit, onDismiss: () -> Unit) {
     val totals = summary.totals
-    val elapsedDays = elapsedStatisticsDays(summary.range)
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("本期指标") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            DetailMetric("日均专注", compactDuration(totals.focusSeconds / elapsedDays))
-            DetailMetric("完成番茄", "${totals.pomodoros} 个")
+    val elapsedDays = insights.elapsedDays.coerceAtLeast(1)
+    AlertDialog(onDismissRequest = onDismiss, title = { TraceDialogTitle("本期指标", Icons.Outlined.BarChart) }, text = {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer) {
+                DetailPair("日均专注" to compactDuration(totals.focusSeconds / elapsedDays),
+                    "完成番茄" to "${totals.pomodoros} 个", modifier = Modifier.padding(14.dp), highlighted = true)
+            }
+            Text("专注分析", style = MaterialTheme.typography.titleMedium)
+            DetailPair("有效学习日" to "${insights.activeDays}/${insights.elapsedDays} 天 · ${insights.activePercent?.let { "$it%" } ?: "—"}",
+                "最长单次（本期计入）" to compactDuration(insights.longestSeconds))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                DetailPair("长段投入（本期 ≥30 分钟）" to "${compactDuration(insights.longSeconds)} · ${insights.longSessionCount} 次",
+                    "长段时长占比" to (insights.longPercent?.let { "$it%" } ?: "—"))
+                insights.longPercent?.let { percent ->
+                    LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth().height(5.dp))
+                }
+                if (insights.longSessionCount > 0) TextButton(onClick = onLongRecords, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("查看长段记录")
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp))
+                }
+            }
+            insights.bestWindow?.let { DetailMetric("最集中两小时", "${it.label} · ${compactDuration(it.seconds)}") }
+            if (insights.modes.isNotEmpty()) {
+                HorizontalDivider()
+                Text("记录方式", style = MaterialTheme.typography.titleMedium)
+                insights.modes.forEach { entry ->
+                    val ratio = if (totals.focusSeconds > 0L) entry.seconds.toFloat() / totals.focusSeconds else 0f
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(entry.mode.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            Text("${compactDuration(entry.seconds)} · ${entry.sessions} 次", style = MaterialTheme.typography.bodySmall)
+                        }
+                        LinearProgressIndicator(progress = { ratio.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(4.dp))
+                    }
+                }
+            }
             HorizontalDivider()
             Text("分心详情", style = MaterialTheme.typography.titleMedium)
-            DetailMetric("分心次数", "${totals.distractions} 次")
-            DetailMetric("分心时间", formatDistractionDuration(totals.distractionSeconds))
+            DetailPair("分心次数" to "${totals.distractions} 次", "分心时间" to formatDistractionDuration(totals.distractionSeconds))
+            val average = totals.averageDistractionSeconds
+            val first = totals.averageFirstDistractionSeconds
+            if (average != null && first != null) {
+                DetailPair("单次平均分心" to formatDistractionDuration(average),
+                    "首次分心平均（开始后）" to formatDistractionDuration(first))
+            } else {
+                average?.let { DetailMetric("单次平均分心", formatDistractionDuration(it)) }
+                first?.let { DetailMetric("首次分心平均（开始后）", formatDistractionDuration(it)) }
+            }
             DetailMetric("专注率", totals.focusPercent?.let { "$it%" } ?: "—")
         }
     }, confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } })
@@ -183,7 +250,7 @@ private fun FocusTimeline(summary: StatisticsSummary, selectedDate: LocalDate?, 
                         ) {
                             Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text(session.taskTitleSnapshot ?: "自由专注", style = MaterialTheme.typography.bodyLarge,
+                                Text(summary.recordTitles[session.id] ?: session.taskTitleSnapshot ?: "自由专注", style = MaterialTheme.typography.bodyLarge,
                                     fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 session.note?.takeIf { it.isNotBlank() }?.let {
                                     Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1,
@@ -231,9 +298,28 @@ private fun DetailWindow(title: String, closeLabel: String, onDismiss: () -> Uni
 }
 
 @Composable
-private fun DetailMetric(label: String, value: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.titleMedium)
+private fun DetailPair(first: Pair<String, String>, second: Pair<String, String>,
+    modifier: Modifier = Modifier, highlighted: Boolean = false) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        if (maxWidth < 214.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                DetailMetric(first.first, first.second, highlighted)
+                DetailMetric(second.first, second.second, highlighted)
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.weight(1f)) { DetailMetric(first.first, first.second, highlighted) }
+                Box(Modifier.weight(1f)) { DetailMetric(second.first, second.second, highlighted) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailMetric(label: String, value: String, highlighted: Boolean = false) {
+    Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(label, style = MaterialTheme.typography.labelMedium,
+            color = if (highlighted) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = if (highlighted) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium)
     }
 }
