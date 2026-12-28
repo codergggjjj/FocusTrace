@@ -257,7 +257,7 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, wide: Boolean, onReport: (L
                 }
             }
             item(key = "rhythm", contentType = "rhythm", span = { GridItemSpan(maxLineSpan) }) {
-                StatisticsPane(interactive) { FocusRhythm(value.current, value.insights) }
+                StatisticsPane(interactive) { FocusRhythm(value.current) }
             }
             item(key = "heatmap", contentType = "calendar-timeline", span = { GridItemSpan(maxLineSpan) }) {
                 val calendar = if (displayed.period == StatisticsPeriod.MONTH) LoadState.Ready(value.current) else heatmap

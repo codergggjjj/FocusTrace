@@ -6,11 +6,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -29,6 +34,8 @@ import com.focustrace.statistics.statisticsRange
 import com.focustrace.statistics.summarizeStatistics
 import com.focustrace.ui.statistics.FocusRhythm
 import com.focustrace.ui.statistics.StudyTrend
+import com.focustrace.data.datastore.ThemeMode
+import com.focustrace.ui.theme.FocusTraceTheme
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -51,21 +58,93 @@ class StatisticsHourLabelTest {
 
         // This one real session overlaps 13:00, 14:00 and 15:00 for 30, 60 and 10 minutes.
         compose.onNodeWithContentDescription("14:00 - 15:00，", substring = true).performClick()
-        compose.onNodeWithTag("rhythm-selected-value").assertTextEquals("14:00 - 15:00 · 1 小时 0 分")
-        compose.onNodeWithContentDescription("15:00 - 16:00，", substring = true).performClick()
-        compose.onNodeWithText("15:00 - 16:00 · 10 分钟").assertExists()
+        compose.onNodeWithTag("rhythm-range").assertTextContains("14:00 – 15:00")
+        compose.onNodeWithTag("rhythm-selected-value").assertTextEquals("1 小时")
         compose.onNodeWithContentDescription("13:00 - 14:00，", substring = true).performClick()
-        compose.onNodeWithText("13:00 - 14:00 · 30 分钟").assertExists()
-        compose.onNodeWithText("专注最多：14:00 - 15:00 · 1 小时 0 分").assertExists()
-        compose.onNodeWithTag("rhythm-best-window").performClick()
-        compose.onNodeWithTag("rhythm-selected-value").assertTextEquals("13:00 - 15:00 · 1 小时 30 分")
+        compose.onNodeWithTag("rhythm-range").assertTextEquals("13:00 – 14:00")
+        compose.onNodeWithTag("rhythm-selected-value").assertTextEquals("30 分钟")
         compose.onNodeWithContentDescription("15:00 - 16:00，", substring = true).performClick()
-        compose.onNodeWithTag("rhythm-selected-value").assertTextEquals("15:00 - 16:00 · 10 分钟")
+        compose.onNodeWithTag("rhythm-selected-value").assertTextEquals("10 分钟")
+        compose.onNodeWithTag("rhythm-hour-13").performClick()
+        compose.onNodeWithTag("rhythm-range").assertTextEquals("13:00 – 15:00")
+        compose.onNodeWithTag("rhythm-selected-value").assertTextEquals("1 小时 30 分")
+        compose.onNodeWithText("专注最多", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("最集中两小时", substring = true).assertDoesNotExist()
         for (hour in listOf("10", "12", "14", "22")) {
             val label = compose.onNodeWithText(hour, useUnmergedTree = true)
             val bounds = label.getUnclippedBoundsInRoot()
             assertTrue("$hour 点的标签不应被压成一位", bounds.right - bounds.left >= 20.dp)
         }
+    }
+
+    @Test fun dragEitherDirectionThenTapOneHourOrRestoreAllDay() {
+        val date = LocalDate.of(2024, 6, 10)
+        val zone = ZoneId.of("Asia/Shanghai")
+        val start = date.atTime(11, 30).atZone(zone).toInstant().toEpochMilli()
+        val summary = summarizeStatistics(listOf(StatisticsRecord(FocusSessionEntity(
+            id = 1, type = 1, startTime = start, endTime = start + 300 * 60_000,
+            plannedSeconds = 0, focusSeconds = 300 * 60, status = 4), emptyList())),
+            statisticsRange(date, StatisticsPeriod.DAY, zone))
+        val restore = StateRestorationTester(compose)
+        restore.setContent { FocusTraceTheme(ThemeMode.SOFT_BLUE) { FocusRhythm(summary) } }
+        compose.onNodeWithTag("rhythm-selected-value").assertTextEquals("5 小时")
+        for ((first, last) in listOf(12 to 16, 16 to 12)) {
+            compose.onNodeWithTag("focus-rhythm-bars").performTouchInput {
+                swipe(Offset(width * first / 24f, center.y), Offset(width * last / 24f, center.y))
+            }
+            compose.onNodeWithTag("rhythm-range").assertTextContains("12:00 – 16:00")
+            compose.onNodeWithTag("rhythm-selected-value").assertTextEquals("4 小时")
+            compose.onNodeWithTag("rhythm-hour-12").assertIsSelected()
+            compose.onNodeWithTag("rhythm-hour-15").assertIsSelected()
+            compose.onNodeWithTag("rhythm-hour-16").assertIsNotSelected()
+            restore.emulateSavedInstanceStateRestore()
+            compose.onNodeWithTag("rhythm-range").assertTextContains("12:00 – 16:00")
+            compose.onNodeWithTag("rhythm-hour-23").performClick()
+            compose.onNodeWithTag("rhythm-range").assertTextContains("23:00 – 24:00")
+            compose.onNodeWithTag("rhythm-selected-value").assertTextEquals("0 分钟")
+            compose.onNodeWithTag("rhythm-all-day").performClick()
+            compose.onNodeWithTag("rhythm-selected-value").assertTextEquals("5 小时")
+        }
+    }
+
+    @Test fun twoTapsSelectClockBoundariesOnNarrowDarkScreen() {
+        val date = LocalDate.of(2024, 6, 10)
+        val zone = ZoneId.of("Asia/Shanghai")
+        val start = date.atTime(13, 30).atZone(zone).toInstant().toEpochMilli()
+        val summary = summarizeStatistics(listOf(StatisticsRecord(FocusSessionEntity(
+            id = 1, type = 1, startTime = start, endTime = start + 100 * 60_000,
+            plannedSeconds = 0, focusSeconds = 100 * 60, status = 4), emptyList())),
+            statisticsRange(date, StatisticsPeriod.WEEK, zone))
+        val restore = StateRestorationTester(compose)
+        restore.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.4f)) {
+                FocusTraceTheme(ThemeMode.DEEP_SEA) {
+                    Box(Modifier.width(280.dp)) { FocusRhythm(summary) }
+                }
+            }
+        }
+        compose.onNodeWithTag("rhythm-tick-12").performClick()
+        compose.onNodeWithTag("rhythm-range").assertTextEquals("12:00 – 13:00")
+        compose.onNodeWithTag("rhythm-selected-value").assertTextEquals("0 分钟")
+        restore.emulateSavedInstanceStateRestore()
+        compose.onNodeWithTag("rhythm-tick-16").performClick()
+        compose.onNodeWithTag("rhythm-range").assertTextEquals("12:00 – 16:00")
+        compose.onNodeWithTag("rhythm-selected-value").assertTextEquals("1 小时 40 分")
+        compose.onNodeWithText("选择时段").assertDoesNotExist()
+        for (text in listOf("12:00 – 16:00", "1 小时 40 分", "12", "20")) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(text, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            assertTrue("$text 不能换行或截断，行数=${layout.lineCount}，尺寸=${layout.size}，" +
+                "段落=${layout.multiParagraph.width}x${layout.multiParagraph.height}，约束=${layout.layoutInput.constraints}",
+                !layout.hasVisualOverflow && layout.lineCount == 1)
+        }
+        compose.onNodeWithTag("rhythm-hour-15").performClick()
+        compose.onNodeWithTag("rhythm-selected-value").assertTextEquals("10 分钟")
+        compose.onNodeWithTag("rhythm-tick-24").performClick()
+        compose.onNodeWithTag("rhythm-range").assertTextEquals("15:00 – 24:00")
+        compose.onNodeWithTag("rhythm-selected-value").assertTextEquals("10 分钟")
     }
 
     @Test fun weeklyTrendUsesHoursAndTwoDigitMinutes() {

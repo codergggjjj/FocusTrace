@@ -125,7 +125,6 @@ internal fun FocusDetailsDialog(summary: StatisticsSummary, insights: FocusInsig
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp))
                 }
             }
-            insights.bestWindow?.let { DetailMetric("最集中两小时", "${it.label} · ${compactDuration(it.seconds)}") }
             if (insights.modes.isNotEmpty()) {
                 HorizontalDivider()
                 Text("记录方式", style = MaterialTheme.typography.titleMedium)

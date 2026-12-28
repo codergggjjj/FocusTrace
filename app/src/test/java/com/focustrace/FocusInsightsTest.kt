@@ -49,7 +49,7 @@ class FocusInsightsTest {
         assertEquals(1, s.taskDistribution.single { it.title == "算法" }.activeDays)
     }
 
-    @Test fun overnightRecordsCountBothDaysButOnlyOneSessionAndCircularWindow() {
+    @Test fun overnightRecordsCountBothDaysButOnlyOneSession() {
         val rows = listOf(row(1, monday, 23, 30, 3600))
         val both = summarizeStatistics(rows, statisticsRange(monday, StatisticsPeriod.WEEK, zone))
         val metrics = focusInsights(both, monday.plusDays(1))
@@ -57,9 +57,9 @@ class FocusInsightsTest {
         assertEquals(2, both.taskDistribution.single().activeDays)
         assertEquals(2, metrics.activeDays)
         assertEquals(3600L, metrics.longSeconds)
-        assertEquals(23, metrics.bestWindow?.startHour)
-        assertEquals(3600L, metrics.bestWindow?.seconds)
-        assertEquals(1, metrics.bestWindow?.endHour)
+        assertEquals(1800L, both.focusSecondsInHours(23, 24))
+        assertEquals(1800L, both.focusSecondsInHours(0, 1))
+        assertEquals(3600L, both.focusSecondsInHours(0, 24))
         for (d in listOf(monday, monday.plusDays(1))) {
             val one = summarizeStatistics(rows, statisticsRange(d, StatisticsPeriod.DAY, zone))
             assertEquals(1800L, one.totals.focusSeconds)
@@ -79,17 +79,19 @@ class FocusInsightsTest {
         assertEquals(100, second.longPercent)
     }
 
-    @Test fun emptyAndTieCasesAreNotMisleadingAndFutureDaysExcluded() {
-        val empty = focusInsights(summarizeStatistics(emptyList(), statisticsRange(monday, StatisticsPeriod.WEEK, zone)), monday)
+    @Test fun emptyRangesHaveZeroTimeAndFutureDaysAreExcluded() {
+        val summary = summarizeStatistics(emptyList(), statisticsRange(monday, StatisticsPeriod.WEEK, zone))
+        val empty = focusInsights(summary, monday)
         assertEquals(1, empty.elapsedDays)
         assertEquals(0, empty.activeDays)
         assertNull(empty.longPercent)
-        assertNull(empty.bestWindow)
+        assertEquals(0L, summary.focusSecondsInHours(12, 16))
         assertTrue(empty.modes.isEmpty())
         val only = listOf(row(1, monday, 14, 0, 1800))
-        val a = focusInsights(summarizeStatistics(only, statisticsRange(monday, StatisticsPeriod.MONTH, zone)), monday.plusDays(1))
-        assertEquals(13, a.bestWindow?.startHour)
-        assertEquals(1800L, a.bestWindow?.seconds)
+        val month = summarizeStatistics(only, statisticsRange(monday, StatisticsPeriod.MONTH, zone))
+        val a = focusInsights(month, monday.plusDays(1))
+        assertEquals(0L, month.focusSecondsInHours(13, 14))
+        assertEquals(1800L, month.focusSecondsInHours(14, 15))
         assertEquals(11, a.elapsedDays)
         assertEquals(1, a.activeDays)
     }
@@ -104,6 +106,8 @@ class FocusInsightsTest {
             statisticsRange(date, StatisticsPeriod.DAY, ny))
         val a = focusInsights(s, date)
         assertEquals(7200L, s.totals.focusSeconds)
+        // Both occurrences of 01:00–02:00 contribute at 2/3 of their elapsed time.
+        assertEquals(4800L, s.focusSecondsInHours(1, 2))
         assertEquals(s.totals.focusSeconds, s.hours.sumOf { it.focusSeconds })
         assertEquals(s.totals.focusSeconds, a.modes.sumOf { it.seconds })
         assertEquals(7200L, a.longSeconds)
@@ -118,14 +122,39 @@ class FocusInsightsTest {
         assertEquals(2400L, s.hours[14].focusSeconds)
         assertEquals(s.totals.focusSeconds, s.hours.sumOf { it.focusSeconds })
         assertEquals(2400L, a.longSeconds)
-        assertEquals(2400L, a.bestWindow?.seconds)
+        assertEquals(2400L, s.focusSecondsInHours(14, 15))
+        assertEquals(0L, s.focusSecondsInHours(15, 16))
     }
     @Test fun dayDoesNotFuseSeparatedMidnightAndLateNightRecords() {
         val rows = listOf(row(1, monday, 0, 0, 3000), row(2, monday, 23, 0, 3600))
         val daySummary = summarizeStatistics(rows, statisticsRange(monday, StatisticsPeriod.DAY, zone))
         val weekSummary = summarizeStatistics(rows, statisticsRange(monday, StatisticsPeriod.WEEK, zone))
-        assertEquals(3600L, focusInsights(daySummary, monday).bestWindow?.seconds)
-        assertEquals(6600L, focusInsights(weekSummary, monday).bestWindow?.seconds)
+        assertEquals(3600L, daySummary.focusSecondsInHours(23, 24))
+        assertEquals(3000L, weekSummary.focusSecondsInHours(0, 1))
+        assertEquals(6600L, weekSummary.focusSecondsInHours(0, 24))
+        assertThrows(IllegalArgumentException::class.java) { daySummary.focusSecondsInHours(23, 1) }
+        assertThrows(IllegalArgumentException::class.java) { daySummary.focusSecondsInHours(1, 1) }
+        assertThrows(IllegalArgumentException::class.java) { daySummary.focusSecondsInHours(0, 25) }
+    }
+
+    @Test fun selectedClockIntervalUsesOnlyOverlappingMinutesOfEachSelectedDateAndTask() {
+        val rows = listOf(
+            row(1, monday, 11, 50, 1800), // 12:00–12:20
+            row(2, monday, 15, 40, 1800, source = "MANUAL"), // 15:40–16:00
+            row(3, monday.plusDays(1), 12, 0, 1200),
+            row(4, monday, 16, 0, 1500),
+            row(5, monday, 13, 0, 300),
+            row(6, monday, 14, 0, 1200, title = "其他任务", taskId = 2, group = "other")
+        )
+        StatisticsPeriod.entries.forEach { period ->
+            val range = statisticsRange(monday, period, zone)
+            val s = summarizeStatistics(rows, range, taskId = 1)
+            val single = period == StatisticsPeriod.DAY
+            assertEquals(if (single) 2400L else 3600L, s.focusSecondsInHours(12, 16))
+            assertEquals(if (single) 1200L else 2400L, s.focusSecondsInHours(12, 13))
+            assertEquals(0L, s.focusSecondsInHours(13, 15))
+            assertEquals(s.totals.focusSeconds, s.focusSecondsInHours(0, 24))
+        }
     }
 
     @Test fun validOriginalSessionIsNeverFilteredAgainAfterShortMidnightPart() {
@@ -135,6 +164,8 @@ class FocusInsightsTest {
         val all = summarizeStatistics(rows, statisticsRange(monday, StatisticsPeriod.WEEK, zone))
         assertEquals(120L, first.totals.focusSeconds)
         assertEquals(480L, second.totals.focusSeconds)
+        assertEquals(120L, first.focusSecondsInHours(23, 24))
+        assertEquals(480L, all.focusSecondsInHours(0, 1))
         assertEquals(600L, all.hours.sumOf { it.focusSeconds })
         assertEquals(2, all.taskDistribution.single().activeDays)
         assertEquals(120L, focusInsights(first, monday).modes.single().seconds)

@@ -12,11 +12,10 @@ enum class FocusRecordMode(val label: String) {
 
 data class ModeFocus(val mode: FocusRecordMode, val seconds: Long, val sessions: Int)
 
-data class FocusWindow(val startHour: Int, val seconds: Long) {
-    val nextHour get() = (startHour + 1) % 24
-    val endHour get() = (startHour + 2) % 24
-    val label get() = "%02d:00 - %02d:00%s".format(startHour,
-        if (endHour == 0) 24 else endHour, if (endHour == 1) "（次日）" else "")
+/** Local clock interval [startHour, endHour) on every date in the filtered summary. */
+internal fun StatisticsSummary.focusSecondsInHours(startHour: Int, endHour: Int): Long {
+    require(startHour in 0 until endHour && endHour <= 24)
+    return (startHour until endHour).sumOf { hours[it].focusSeconds }
 }
 
 data class FocusInsights(
@@ -27,7 +26,6 @@ data class FocusInsights(
     val longSessionCount: Int,
     val longPercent: Int?,
     val longestSeconds: Long,
-    val bestWindow: FocusWindow?,
     val modes: List<ModeFocus>
 )
 
@@ -60,20 +58,9 @@ fun focusInsights(summary: StatisticsSummary, today: LocalDate = LocalDate.now(s
     val modeBreakdown = portions.groupBy({ it.first }, { it.second }).map { (mode, durations) ->
         ModeFocus(mode, durations.sum(), durations.size)
     }.sortedBy { it.mode.ordinal }
-    val hours = summary.hours.map { it.focusSeconds }
-    // Aggregate clock-hour profiles across multiple days may wrap midnight. In a
-    // single-day report 00:00 and 23:00 are not adjacent, so never sum those ends.
-    // Stable earliest-start ties: iterate ascending hour and replace only on greater.
-    var best: FocusWindow? = null
-    if (hours.size == 24) {
-        for (hour in 0..(if (summary.range.endExclusive == summary.range.start.plusDays(1)) 22 else 23)) {
-            val seconds = hours[hour] + hours[(hour + 1) % 24]
-            if (seconds > (best?.seconds ?: 0L)) best = FocusWindow(hour, seconds)
-        }
-    }
     return FocusInsights(elapsedDays, activeDays, percent(activeDays.toLong(), elapsedDays.toLong()),
         longSeconds, long.size, percent(longSeconds, summary.totals.focusSeconds),
-        portions.maxOfOrNull { it.second } ?: 0L, best, modeBreakdown)
+        portions.maxOfOrNull { it.second } ?: 0L, modeBreakdown)
 }
 
 

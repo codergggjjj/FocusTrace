@@ -162,13 +162,10 @@ private data class TrendPoint(val key: String, val shortLabel: String, val fullL
 
 @Composable
 internal fun StudyTrend(summary: StatisticsSummary, period: StatisticsPeriod, wide: Boolean = false) {
+    if (period == StatisticsPeriod.DAY) return FocusRhythm(summary)
     val today = LocalDate.now(summary.range.zone)
     val points = remember(summary, period, today) {
         when (period) {
-            StatisticsPeriod.DAY -> summary.hours.mapIndexed { hour, totals ->
-                TrendPoint("hour-$hour", "$hour", "%02d:00 - %02d:00".format(hour, hour + 1), totals.focusSeconds,
-                    hour == java.time.LocalTime.now(summary.range.zone).hour && summary.range.start == today)
-            }
             StatisticsPeriod.YEAR -> (1..12).map { month ->
                 val seconds = summary.days.filter { it.date.monthValue == month }.sumOf { it.totals.focusSeconds }
                 TrendPoint("month-$month", "$month 月", "${summary.range.start.year} 年 $month 月", seconds,
@@ -196,12 +193,10 @@ internal fun StudyTrend(summary: StatisticsSummary, period: StatisticsPeriod, wi
         points.sumOf { it.seconds } / elapsed
     }
     val peak = remember(points) { points.maxByOrNull { it.seconds } }
-    StatisticsSection(if (period == StatisticsPeriod.DAY) "按小时专注" else "专注趋势", null) {
+    StatisticsSection("专注趋势", null) {
         if (points.all { it.seconds == 0L }) EmptyChart("这个周期还没有有效专注")
         else {
-            if (period == StatisticsPeriod.DAY) {
-                CompactHourBars(points, maximum, activeIndex, { selected = it }, "trend-bars")
-            } else if (period == StatisticsPeriod.WEEK) {
+            if (period == StatisticsPeriod.WEEK) {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val spacing = 2.dp
                     val labelStyle = MaterialTheme.typography.labelSmall.copy(
@@ -243,9 +238,9 @@ internal fun StudyTrend(summary: StatisticsSummary, period: StatisticsPeriod, wi
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 val peakLabel = peak?.let {
-                    "${if (period == StatisticsPeriod.DAY) it.fullLabel else it.shortLabel} · ${compactDuration(it.seconds)}"
+                    "${it.shortLabel} · ${compactDuration(it.seconds)}"
                 } ?: "—"
-                SmallMetric(if (period == StatisticsPeriod.DAY) "最高时段" else "最高专注", peakLabel, Modifier.weight(1f))
+                SmallMetric("最高专注", peakLabel, Modifier.weight(1f))
                 SmallMetric("平均", compactDuration(average), Modifier.weight(1f))
             }
         }
@@ -318,31 +313,6 @@ private fun TrendBar(point: TrendPoint, maximum: Long, selected: Boolean, modifi
         ChartLabel(point.shortLabel, Modifier.fillMaxWidth()
             .heightIn(min = with(LocalDensity.current) { axisStyle.lineHeight.toDp() } + 1.dp)
             .testTag("trend-axis-${point.key}"), axisStyle)
-    }
-}
-
-@Composable
-private fun CompactHourBars(points: List<TrendPoint>, maximum: Long, selected: Int,
-    onSelect: (Int) -> Unit, testTag: String, highlighted: Set<Int> = emptySet()) {
-    Row(Modifier.fillMaxWidth().height(104.dp).testTag(testTag), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-        points.forEachIndexed { index, point ->
-            val color = when {
-                index == selected || index in highlighted -> MaterialTheme.colorScheme.primary
-                point.current -> MaterialTheme.colorScheme.primary.copy(alpha = .58f)
-                else -> MaterialTheme.colorScheme.primary.copy(alpha = .24f)
-            }
-            Column(Modifier.weight(1f).fillMaxHeight().clickable { onSelect(index) }.semantics {
-                contentDescription = "${point.fullLabel}，${formatDuration(point.seconds)}"
-            }, horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-                    Box(Modifier.width(6.dp)
-                        .height((80f * point.seconds.toFloat() / maximum).coerceAtLeast(if (point.seconds > 0) 3f else 0f).dp)
-                        .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)).background(color))
-                }
-                if (index % 2 == 0) ChartLabel("$index", Modifier.requiredWidth(24.dp))
-                else Spacer(Modifier.height(16.dp))
-            }
-        }
     }
 }
 
@@ -479,54 +449,6 @@ private fun DistributionRow(item: TaskFocusDistribution, tint: Color, tenths: In
 }
 
 @Composable
-internal fun FocusRhythm(summary: StatisticsSummary, insights: FocusInsights? = null) {
-    val analysis = insights ?: remember(summary) { focusInsights(summary) }
-    val values = remember(summary.hours) { summary.hours.map { it.focusSeconds } }
-    val max = remember(values) { values.maxOrNull()?.coerceAtLeast(1) ?: 1 }
-    val peakHour = remember(values) {
-        if (values.all { it == 0L }) null else values.indices.maxByOrNull { values[it] }
-    }
-    var selectedHour by rememberSaveable(summary.range.start.toString(), summary.range.endExclusive.toString()) {
-        mutableIntStateOf(-1)
-    }
-    var windowSelected by rememberSaveable(summary.range.start.toString(), summary.range.endExclusive.toString()) {
-        mutableStateOf(false)
-    }
-    val points = remember(values) {
-        values.mapIndexed { hour, seconds ->
-            TrendPoint("rhythm-$hour", "$hour", "%02d:00 - %02d:00".format(hour, hour + 1), seconds, false)
-        }
-    }
-    StatisticsSection("专注时间分布",
-        if (summary.range.endExclusive == summary.range.start.plusDays(1)) "按实际覆盖时段" else "按钟点累计") {
-        if (values.all { it == 0L }) EmptyChart("有记录后，这里会显示你的专注规律")
-        else {
-            val activeHour = selectedHour.takeIf { it in 0..23 } ?: peakHour ?: 0
-            val window = analysis.bestWindow
-            val highlight = if (windowSelected && window != null) setOf(window.startHour, window.nextHour) else emptySet()
-            CompactHourBars(points, max, if (highlight.isEmpty()) activeHour else -1,
-                { selectedHour = it; windowSelected = false }, "focus-rhythm-bars", highlight)
-            Text(if (windowSelected && window != null) "${window.label} · ${compactDuration(window.seconds)}"
-                else "%02d:00 - %02d:00 · %s".format(activeHour, activeHour + 1, compactDuration(values[activeHour])),
-                modifier = Modifier.testTag("rhythm-selected-value"),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            peakHour?.let {
-                Text("专注最多：%02d:00 - %02d:00 · %s".format(it, it + 1, compactDuration(values[it])),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            window?.let {
-                TextButton(onClick = { windowSelected = !windowSelected },
-                    modifier = Modifier.fillMaxWidth().testTag("rhythm-best-window"),
-                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp)) {
-                    Text("最集中两小时：${it.label} · ${trendDuration(it.seconds)}",
-                        Modifier.fillMaxWidth(), textAlign = TextAlign.Start)
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun statisticsCardHeading() = MaterialTheme.typography.titleLarge.copy(
     fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold
 )
@@ -560,7 +482,7 @@ private fun SmallMetric(label: String, value: String, modifier: Modifier) {
 }
 
 @Composable
-private fun EmptyChart(message: String) {
+internal fun EmptyChart(message: String) {
     Box(Modifier.fillMaxWidth().height(96.dp)
         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .45f), MaterialTheme.shapes.medium),
         contentAlignment = Alignment.Center) {
