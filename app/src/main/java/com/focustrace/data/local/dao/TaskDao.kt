@@ -180,6 +180,36 @@ interface TaskDao {
         assignGroupSessions(group)
         update(requireNotNull(getTask(id)).copy(archived = true))
     }
+    /**
+     * Stop a recurring rule (including equivalent legacy templates), not merely one day's copy.
+     * All unfinished copies are archived, and completed tasks/history retain their IDs and identity.
+     * Read and update in this transaction so date refresh cannot insert a new copy after stopping.
+     */
+    @Transaction
+    suspend fun stopRepeating(id: Long, now: Long) {
+        val all = identityTasks()
+        val selected = all.firstOrNull { it.id == id } ?: return
+        val source = if (selected.repeatParentId == null) selected
+            else all.firstOrNull { it.id == selected.repeatParentId } ?: return
+        if (!TaskRepeat.isRecurring(source.repeatType)) return
+        val templates = all.filter { it.repeatParentId == null && TaskRepeat.sameRule(source, it) }
+        if (templates.none { !it.archived }) return
+        val ids = templates.mapTo(hashSetOf()) { it.id }
+        val activeTaskId = activeSession()?.taskId
+        check(activeTaskId == null || all.none {
+            it.id == activeTaskId && (it.id in ids || it.repeatParentId in ids)
+        }) { "请先结束相关任务的专注计时" }
+        for (task in all) {
+            if (task.archived) continue
+            if (task.id in ids) {
+                // A completed first occurrence remains in the completed list, but no longer repeats.
+                update(if (task.completed) task.copy(repeatType = "NONE", repeatLastDate = null, updatedAt = now)
+                    else task.copy(archived = true, updatedAt = now))
+            } else if (task.repeatParentId in ids && !task.completed) {
+                update(task.copy(archived = true, updatedAt = now))
+            }
+        }
+    }
     @Query("UPDATE tasks SET completed = :completed, updatedAt = :updatedAt WHERE id = :id AND archived = 0 AND repeatType != 'LONG_TERM'")
     suspend fun setCompleted(id: Long, completed: Boolean, updatedAt: Long)
 

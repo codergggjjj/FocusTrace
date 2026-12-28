@@ -19,5 +19,6 @@ class TaskRepository(private val tasks: TaskDao) {
     suspend fun setCompleted(id: Long, completed: Boolean) =
         tasks.setCompleted(id, completed, System.currentTimeMillis())
     suspend fun delete(task: TaskEntity) = tasks.archiveTask(task.id)
+    suspend fun stopRepeating(id: Long) = tasks.stopRepeating(id, System.currentTimeMillis())
     suspend fun movePending(id: Long, move: TaskMove) = tasks.movePending(id, move)
 }

@@ -165,6 +165,8 @@ class SettingsViewModel(private val repository: SettingsRepository, private val 
 
     fun save(value: UserSettings, done: () -> Unit) = changeSettings(done) { repository.update(value) }
     fun chooseTheme(mode: ThemeMode) = changeSettings({}) { repository.setTheme(mode) }
+    fun saveFocusRateThreshold(percent: Int, done: () -> Unit) =
+        changeSettings(done) { repository.setFocusRateThreshold(percent) }
     fun saveLearningGoals(daily: Int, weekly: Int, done: () -> Unit) =
         changeSettings(done) { repository.setLearningGoals(daily, weekly) }
     fun clearError() { _error.value = null }

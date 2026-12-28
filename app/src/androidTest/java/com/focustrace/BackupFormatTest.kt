@@ -23,7 +23,7 @@ class BackupFormatTest {
         val event = DistractionEventEntity(id = 15, sessionId = 12,
             backgroundTime = 2000, foregroundTime = 22000, durationSeconds = 20)
         val data = BackupData(12345, emptyList(), listOf(task), listOf(session), listOf(event),
-            UserSettings(pomodoroMinutes = 40, focusBackgroundCustomPath = "/old/device/path", dailyGoalMinutes = 120, weeklyGoalMinutes = 600),
+            UserSettings(pomodoroMinutes = 40, focusBackgroundCustomPath = "/old/device/path", dailyGoalMinutes = 120, weeklyGoalMinutes = 600, focusRateThreshold = 75),
             byteArrayOf(1, 2, 3))
 
         val restored = BackupFormat.decode(BackupFormat.encode(data), data.customBackground)
@@ -40,6 +40,7 @@ class BackupFormatTest {
         assertEquals(40, restored.settings.pomodoroMinutes)
         assertEquals(120, restored.settings.dailyGoalMinutes)
         assertEquals(600, restored.settings.weeklyGoalMinutes)
+        assertEquals(75, restored.settings.focusRateThreshold)
         assertNull(restored.settings.focusBackgroundCustomPath)
         assertEquals(12345, restored.createdAt)
     }
@@ -57,15 +58,17 @@ class BackupFormatTest {
         val json = org.json.JSONObject(BackupFormat.encode(data))
         json.getJSONObject("settings").remove("dailyGoalMinutes")
         json.getJSONObject("settings").remove("weeklyGoalMinutes")
+        json.getJSONObject("settings").remove("focusRateThreshold")
         val restored = BackupFormat.decode(json.toString(), null)
         assertEquals(0, restored.settings.dailyGoalMinutes)
         assertEquals(0, restored.settings.weeklyGoalMinutes)
+        assertEquals(80, restored.settings.focusRateThreshold)
     }
 
     @Test fun rejectsInvalidGoalsInBackups() {
         val data = BackupData(1, emptyList(), emptyList(), emptyList(), emptyList(), UserSettings(), null)
         listOf("dailyGoalMinutes" to -1, "dailyGoalMinutes" to 1441,
-            "weeklyGoalMinutes" to -1, "weeklyGoalMinutes" to 10081).forEach { (key, value) ->
+            "weeklyGoalMinutes" to -1, "weeklyGoalMinutes" to 10081, "focusRateThreshold" to -1, "focusRateThreshold" to 101).forEach { (key, value) ->
             val json = org.json.JSONObject(BackupFormat.encode(data))
             json.getJSONObject("settings").put(key, value)
             assertTrue(runCatching { BackupFormat.decode(json.toString(), null) }.isFailure)

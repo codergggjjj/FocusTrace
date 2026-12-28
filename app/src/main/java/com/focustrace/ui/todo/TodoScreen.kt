@@ -18,7 +18,6 @@ import androidx.compose.material.icons.outlined.AllInclusive
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.*
@@ -77,12 +76,7 @@ fun TodoScreen(viewModel: TodoViewModel, wide: Boolean, onReport: (Long) -> Unit
     var manageRepeats by rememberSaveable { mutableStateOf(false) }
     val completedTasks = remember(readyData?.tasks) { readyData?.tasks.orEmpty().filter { it.completed && it.repeatType != TaskRepeat.LONG_TERM } }
     val visibleTasks = if (filter == TodoFilter.PENDING) readyData?.pending.orEmpty() else completedTasks
-    val repeats = remember(readyData?.tasks, readyData?.pending) {
-        val visibleIds = readyData?.pending.orEmpty().mapTo(hashSetOf()) { it.id }
-        readyData?.tasks.orEmpty().filter {
-            TaskRepeat.isRecurring(it.repeatType) || (it.repeatDate != null && !it.completed && it.id !in visibleIds)
-        }.sortedBy { it.repeatParentId != null }
-    }
+
     val openNewTask = remember(busy) { { if (!busy) { editingId = null; editorOpen = true } } }
     val onEditTask = remember { { id: Long -> editingId = id; editorOpen = true } }
     val onToggleTask = remember(viewModel) { { task: TaskEntity -> viewModel.toggle(task) } }
@@ -117,8 +111,9 @@ fun TodoScreen(viewModel: TodoViewModel, wide: Boolean, onReport: (Long) -> Unit
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        if (repeats.isNotEmpty()) IconButton(onClick = { manageRepeats = true }) {
-                            Icon(Icons.Outlined.Repeat, contentDescription = "管理重复待办")
+                        if (readyData != null) TextButton(onClick = { manageRepeats = true },
+                            enabled = !busy, modifier = Modifier.testTag("manage-tasks")) {
+                            Text("管理任务")
                         }
                         readyData?.reportId?.let { id ->
                             TextButton(onClick = { onReport(id) }) {
@@ -186,28 +181,10 @@ fun TodoScreen(viewModel: TodoViewModel, wide: Boolean, onReport: (Long) -> Unit
 
     val data = readyData
     if (data != null) {
-        if (manageRepeats) AlertDialog(
-            onDismissRequest = { manageRepeats = false },
-            title = { Text("管理重复待办") },
-            text = {
-                LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                    items(repeats, key = { it.id }) { task ->
-                        ListItem(
-                            headlineContent = { Text(task.title) },
-                            supportingContent = {
-                                Text(task.repeatDate?.let { "未完成 · $it" }
-                                    ?: "重复规则 · ${com.focustrace.data.repository.TaskRepeat.label(task.repeatType)} · #${task.id}")
-                            },
-                            modifier = Modifier.clickable(enabled = !busy) {
-                                manageRepeats = false
-                                onEditTask(task.id)
-                            }
-                        )
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { manageRepeats = false }) { Text("关闭") } }
-        )
+        if (manageRepeats) TaskManagementDialog(data.tasks, busy,
+            onEdit = { manageRepeats = false; onEditTask(it) },
+            onDelete = { deletingId = it },
+            onDismiss = { manageRepeats = false })
         if (sorting) TaskOrderDialog(data.pending, busy,
             onMove = viewModel::movePending, onDismiss = { sorting = false })
         if (editorOpen) {
@@ -232,12 +209,13 @@ fun TodoScreen(viewModel: TodoViewModel, wide: Boolean, onReport: (Long) -> Unit
                 }, onDelete = {})
         }
         data.tasks.firstOrNull { it.id == deletingId }?.let { task ->
-            AlertDialog(onDismissRequest = { if (!busy) deletingId = null }, title = { Text("删除待办？") },
-                text = { Text("将删除“${task.title}”，已有专注记录会保留。") },
-                confirmButton = { TextButton(enabled = !busy,
-                    onClick = { viewModel.delete(task) { deletingId = null; editorOpen = false; editingId = null } },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("确认删除") } },
-                dismissButton = { TextButton(enabled = !busy, onClick = { deletingId = null }) { Text("取消") } })
+            val repeatSource = if (TaskRepeat.isRecurring(task.repeatType)) task else
+                data.tasks.firstOrNull { it.id == task.repeatParentId && TaskRepeat.isRecurring(it.repeatType) }
+            val done = { deletingId = null; editorOpen = false; editingId = null }
+            TaskDeletionDialog(task, repeatSource, busy,
+                onDeleteOnce = { viewModel.delete(task, done) },
+                onStopRepeat = { viewModel.stopRepeating(task.id, done) },
+                onDismiss = { deletingId = null })
         }
     }
     if (editingGoals) (currentGoals as? LoadState.Ready)?.value?.let { goals ->

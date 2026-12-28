@@ -21,6 +21,9 @@ class AppContainer(context: Context) {
     private val settingsStore = SettingsDataStore(applicationContext)
     private val backgroundImages = FocusBackgroundImageStore(applicationContext)
     val settingsRepository = SettingsRepository(settingsStore, backgroundImages)
+    internal val focusRate = com.focustrace.focus.FocusRateMonitor(clock, pomodoro::elapsedAt,
+        settingsStore::claimFocusRate, com.focustrace.notification.FocusRateReminder(applicationContext)::post,
+        latest = { database.focusSessionDao().latest() })
     val backupRepository = BackupRepository(applicationContext, database, settingsStore, backgroundImages)
     val lifecycle = com.focustrace.lifecycle.FocusLifecycleCoordinator(pomodoro, settingsRepository, clock)
     val screenFocusMonitor = com.focustrace.lifecycle.ScreenFocusMonitor(applicationContext, lifecycle::transition)

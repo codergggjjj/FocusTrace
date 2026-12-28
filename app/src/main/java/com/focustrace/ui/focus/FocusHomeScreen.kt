@@ -40,6 +40,7 @@ import kotlinx.coroutines.delay
 import com.focustrace.statistics.isValidFocusSession
 import com.focustrace.focus.AndroidTimerClock
 import com.focustrace.focus.TimerInstant
+import com.focustrace.focus.phoneStudyKey
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -52,6 +53,7 @@ fun FocusHomeScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showDistractions by rememberSaveable { mutableStateOf(false) }
     var showThreshold by rememberSaveable { mutableStateOf(false) }
+    var showRateThreshold by rememberSaveable { mutableStateOf(false) }
     var confirmEnd by rememberSaveable { mutableStateOf(false) }
     var dismissedPauseAt by rememberSaveable { mutableStateOf<Long?>(null) }
     var runningSessionId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -86,6 +88,12 @@ fun FocusHomeScreen(
                 }
                 LiveTimer(viewModel, s, state.tasks.firstOrNull { it.id == s.taskId }?.title
                     ?: s.taskTitleSnapshot ?: "自由专注", immersive)
+                if (s.status != 3) {
+                    val rate by viewModel.focusRate.collectAsStateWithLifecycle()
+                    FocusRateCard(rate?.takeIf { it.sessionKey == s.phoneStudyKey },
+                        state.settings.focusRateThreshold, immersive, !state.busy,
+                        onEdit = { showRateThreshold = true })
+                }
                 FocusActions(s.status, state.busy, immersive, onPause = viewModel::pause,
                     onResume = viewModel::resume, onEnd = { confirmEnd = true })
                 FocusAudioControls(viewModel, immersive, focusing = s.status == 1)
@@ -153,6 +161,9 @@ fun FocusHomeScreen(
     if (showDistractions) DistractionHistoryDialog(state.distractions) { showDistractions = false }
     if (showThreshold) DistractionThresholdDialog(state.settings.distractionThreshold, onDismiss = { showThreshold = false },
         onSave = { viewModel.setThreshold(it); showThreshold = false })
+    if (showRateThreshold) FocusRateThresholdDialog(state.settings.focusRateThreshold, state.busy,
+        onDismiss = { showRateThreshold = false },
+        onSave = { viewModel.setFocusRateThreshold(it); showRateThreshold = false })
     if (s?.status == 2 && dismissedPauseAt != s.anchorWall) PauseDialog(
         pausedAt = s.anchorWall,
         pausedElapsed = s.anchorElapsed,

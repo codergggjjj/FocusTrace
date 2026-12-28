@@ -26,6 +26,7 @@ class FocusViewModel(private val container: AppContainer) : ViewModel() {
     val uiState = _state.asStateFlow()
     private val _timer = MutableStateFlow(TimerUiState())
     val timer = _timer.asStateFlow()
+    internal val focusRate = container.focusRate.sample
     val audioState = combine(container.focusAudioRepository.library, container.focusAudioPlayer.state) { library, playback ->
         FocusAudioUiState(library, playback)
     }.catch { emit(FocusAudioUiState(message = "无法读取音乐列表，请重试")) }
@@ -116,6 +117,8 @@ class FocusViewModel(private val container: AppContainer) : ViewModel() {
                 do {
                     if (_state.value.session != session) break
                     val elapsed = updateTimer(session)
+                    if (!FocusTimerService.isReconciling && _state.value.lifecycleError == null)
+                        container.focusRate.check(session)
                     if (session == null || session.status !in listOf(1, 3) || session.backgroundWall != null) break
                     // If the foreground service could not start or has stopped,
                     // the open page still reconciles a due deadline.
@@ -174,6 +177,7 @@ class FocusViewModel(private val container: AppContainer) : ViewModel() {
     }
     fun startStopwatch(taskId: Long?) = action { engine.startStopwatch(taskId); container.startTimerNotification() }
     fun setThreshold(seconds: Int) = action { container.settingsRepository.setDistractionThreshold(seconds) }
+    fun setFocusRateThreshold(percent: Int) = action { container.settingsRepository.setFocusRateThreshold(percent) }
     fun setPhoneStudy(enabled: Boolean) {
         val sessionKey = _state.value.session?.phoneStudyKey ?: return
         action(waitForLifecycle = false, failureMessage = "无法切换手机学习模式，请重试。") {

@@ -18,6 +18,7 @@ import java.time.ZoneId
 import kotlin.random.Random
 private val Context.settingsStore by preferencesDataStore(name = "settings")
 enum class ThemeMode { SYSTEM, LIGHT, DARK, WARM_JOURNAL, SOFT_BLUE, INK_MINIMAL, APRICOT_DAWN, DEEP_SEA, CELADON_MIST, VIOLET_DUSK }
+const val DEFAULT_FOCUS_RATE_THRESHOLD = 80
 const val MAX_DAILY_GOAL_MINUTES = 1440
 const val MAX_WEEKLY_GOAL_MINUTES = 10080
 fun validateLearningGoalMinutes(daily: Int, weekly: Int) {
@@ -38,7 +39,8 @@ data class UserSettings(
     val focusBackgroundSelectedId: String = FocusBackgrounds.LAKE,
     val focusBackgroundCustomPath: String? = null,
     val dailyGoalMinutes: Int = 0,
-    val weeklyGoalMinutes: Int = 0
+    val weeklyGoalMinutes: Int = 0,
+    val focusRateThreshold: Int = DEFAULT_FOCUS_RATE_THRESHOLD
 )
 /** A private receipt committed atomically with restored preferences, not part of exported settings. */
 internal data class PendingRestore(
@@ -96,6 +98,10 @@ class SettingsDataStore internal constructor(private val store: DataStore<Prefer
         val pomodoro = intPreferencesKey("pomodoro_minutes")
         val rest = intPreferencesKey("break_minutes")
         val threshold = intPreferencesKey("distraction_threshold")
+        val focusRateThreshold = intPreferencesKey("focus_rate_threshold")
+        val focusRateSession = stringPreferencesKey("focus_rate_sample_session")
+        val focusRateInterval = longPreferencesKey("focus_rate_sample_interval")
+        val focusRatePercent = intPreferencesKey("focus_rate_sample_percent")
         val phoneStudySession = stringPreferencesKey("phone_study_session")
         val autoBreak = booleanPreferencesKey("auto_start_break")
         val autoFocus = booleanPreferencesKey("auto_start_focus")
@@ -122,7 +128,8 @@ class SettingsDataStore internal constructor(private val store: DataStore<Prefer
             p[Keys.backgroundSelectedId]?.takeIf { it in FocusBackgrounds.ids } ?: FocusBackgrounds.LAKE,
             p[Keys.backgroundCustomPath],
             (p[Keys.dailyGoal] ?: 0).coerceIn(0, MAX_DAILY_GOAL_MINUTES),
-            (p[Keys.weeklyGoal] ?: 0).coerceIn(0, MAX_WEEKLY_GOAL_MINUTES))
+            (p[Keys.weeklyGoal] ?: 0).coerceIn(0, MAX_WEEKLY_GOAL_MINUTES),
+            (p[Keys.focusRateThreshold] ?: DEFAULT_FOCUS_RATE_THRESHOLD).coerceIn(0, 100))
     val settings = store.data.catch { if (it is IOException) emit(emptyPreferences()) else throw it }.map(::decodeSettings)
     internal suspend fun strictSettings(): UserSettings = decodeSettings(store.data.first())
     // The launcher widget retries read failures instead of displaying a default as a saved goal.
@@ -130,6 +137,31 @@ class SettingsDataStore internal constructor(private val store: DataStore<Prefer
     suspend fun setDistractionThreshold(seconds: Int) {
         require(seconds in 0..86400)
         store.edit { it[Keys.threshold] = seconds }
+    }
+    suspend fun setFocusRateThreshold(percent: Int) {
+        require(percent in 0..100)
+        store.edit { it[Keys.focusRateThreshold] = percent }
+    }
+
+    /** Commit at most one sample for a round/interval before issuing its reminder. */
+    internal suspend fun claimFocusRate(sample: com.focustrace.focus.FocusRateSample): com.focustrace.focus.FocusRateClaim {
+        var result: com.focustrace.focus.FocusRateClaim? = null
+        store.edit { p ->
+            val previous = p[Keys.focusRateInterval]
+            val percent = p[Keys.focusRatePercent]
+            val already = p[Keys.focusRateSession] == sample.sessionKey &&
+                previous != null && previous >= sample.interval && percent != null && percent in 0..100
+            val reading = if (already) sample.copy(interval = checkNotNull(previous), percent = checkNotNull(percent)) else {
+                p[Keys.focusRateSession] = sample.sessionKey
+                p[Keys.focusRateInterval] = sample.interval
+                p[Keys.focusRatePercent] = sample.percent
+                sample
+            }
+            result = com.focustrace.focus.FocusRateClaim(reading, !already,
+                (p[Keys.focusRateThreshold] ?: DEFAULT_FOCUS_RATE_THRESHOLD).coerceIn(0, 100),
+                p[Keys.sound] ?: true)
+        }
+        return checkNotNull(result)
     }
     internal val phoneStudySession = store.data
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
@@ -147,6 +179,7 @@ class SettingsDataStore internal constructor(private val store: DataStore<Prefer
     private fun validateSettings(value: UserSettings) {
         validateLearningGoalMinutes(value.dailyGoalMinutes, value.weeklyGoalMinutes)
         require(value.pomodoroMinutes in 1..1440 && value.breakMinutes in 1..1440 && value.distractionThreshold in 0..86400)
+        require(value.focusRateThreshold in 0..100)
         require(value.focusBackgroundSelectedId in FocusBackgrounds.ids)
         require(value.focusBackgroundIds.all { it in FocusBackgrounds.ids })
     }
@@ -154,6 +187,7 @@ class SettingsDataStore internal constructor(private val store: DataStore<Prefer
         p[Keys.pomodoro] = value.pomodoroMinutes
         p[Keys.rest] = value.breakMinutes
         p[Keys.threshold] = value.distractionThreshold
+        p[Keys.focusRateThreshold] = value.focusRateThreshold
         p[Keys.autoBreak] = value.autoStartBreak
         p[Keys.autoFocus] = value.autoStartFocus
         p[Keys.sound] = value.soundEnabled

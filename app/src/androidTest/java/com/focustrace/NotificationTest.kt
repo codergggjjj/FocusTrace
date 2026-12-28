@@ -10,6 +10,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.focustrace.notification.FocusTimerService
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertTrue
@@ -85,6 +86,47 @@ class NotificationTest {
         }
     }
 
+    @Test fun lowFocusRateAtNineMinutesPostsOneReminderAndPersistsCheckpoint() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<FocusTraceApplication>()
+        val manager = app.getSystemService(NotificationManager::class.java)
+        grantNotifications(app)
+        val settings = app.container.settingsRepository
+        val previous = settings.settings.first()
+        manager.cancelAll()
+        app.container.lifecycle.awaitEvents()
+        app.container.pomodoro.finish()
+        settings.setFocusRateThreshold(80)
+        val dao = app.container.database.focusSessionDao()
+        app.container.pomodoro.startStopwatch(null)
+        val session = checkNotNull(dao.latest())
+        // Set a synthetic elapsed anchor, not the device clock: six minutes focused,
+        // three minutes distracted. The real service evaluates the nine-minute boundary.
+        dao.update(session.copy(elapsedMillis = 360000, focusSeconds = 360, distractionSeconds = 180))
+        FocusTimerService.start(app)
+        try {
+            val row = withTimeout(10_000) {
+                var notification: StatusBarNotification? = null
+                while (notification == null) {
+                    notification = manager.activeNotifications.firstOrNull { it.id == 1003 }
+                    if (notification == null) delay(100)
+                }
+                notification
+            }
+            assertTrue(row.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.contains("67%") == true)
+            assertTrue(app.container.focusRate.sample.value?.percent == 67)
+            manager.cancel(1003)
+            delay(1800)
+            assertTrue(manager.activeNotifications.none { it.id == 1003 })
+            val claim = com.focustrace.data.datastore.SettingsDataStore(app).claimFocusRate(
+                checkNotNull(app.container.focusRate.sample.value))
+            assertTrue(!claim.newlyClaimed && !claim.shouldRemind)
+        } finally {
+            app.container.pomodoro.finish()
+            app.stopService(Intent(app, FocusTimerService::class.java))
+            settings.setFocusRateThreshold(previous.focusRateThreshold)
+            manager.cancelAll()
+        }
+    }
     private suspend fun waitForNotification(manager: NotificationManager, action: String): StatusBarNotification = withTimeout(5_000) {
         var notification: StatusBarNotification? = null
         while (notification == null) {

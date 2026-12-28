@@ -39,6 +39,7 @@ fun ProfileScreen(viewModel: SettingsViewModel, musicViewModel: MusicLibraryView
     var showingBackup by rememberSaveable { mutableStateOf(false) }
     var showingRecovery by rememberSaveable { mutableStateOf(false) }
     var editingGoals by rememberSaveable { mutableStateOf(false) }
+    var editingFocusRate by rememberSaveable { mutableStateOf(false) }
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val backupPreview by viewModel.backupPreview.collectAsStateWithLifecycle()
@@ -70,6 +71,9 @@ fun ProfileScreen(viewModel: SettingsViewModel, musicViewModel: MusicLibraryView
     if (editingGoals && loaded != null) LearningGoalsEditor(loaded.dailyGoalMinutes, loaded.weeklyGoalMinutes, busy, error,
         onDismiss = { editingGoals = false },
         onSave = { daily, weekly -> viewModel.saveLearningGoals(daily, weekly) { editingGoals = false } })
+    if (editingFocusRate && loaded != null) com.focustrace.ui.focus.FocusRateThresholdDialog(
+        loaded.focusRateThreshold, busy, onDismiss = { editingFocusRate = false },
+        onSave = { viewModel.saveFocusRateThreshold(it) { editingFocusRate = false } })
     if (editingBackground && loaded != null) FocusBackgroundEditor(loaded, busy, error,
         onChange = { viewModel.save(it) {} },
         onChooseImage = { imagePicker.launch("image/*") },
@@ -105,7 +109,8 @@ fun ProfileScreen(viewModel: SettingsViewModel, musicViewModel: MusicLibraryView
                 onTheme = { viewModel.clearError(); editingTheme = true },
                 onBackground = { editingBackground = true },
                 onMusic = { editingMusic = true },
-                onSettingsChange = { viewModel.save(it) {} })
+                onSettingsChange = { viewModel.save(it) {} },
+                onRate = { viewModel.clearError(); editingFocusRate = true })
             if (!editing && !editingTheme) error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
         SettingsGroup("数据与应用") {
@@ -127,7 +132,7 @@ fun ProfileScreen(viewModel: SettingsViewModel, musicViewModel: MusicLibraryView
 @Composable
 internal fun ProfileSettingsGroups(settings: UserSettings, busy: Boolean, hasMusic: Boolean,
     onEdit: () -> Unit, onGoals: () -> Unit, onTheme: () -> Unit, onBackground: () -> Unit,
-    onMusic: () -> Unit, onSettingsChange: (UserSettings) -> Unit) {
+    onMusic: () -> Unit, onSettingsChange: (UserSettings) -> Unit, onRate: () -> Unit = {}) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -142,6 +147,10 @@ internal fun ProfileSettingsGroups(settings: UserSettings, busy: Boolean, hasMus
                     val weekly = if (settings.weeklyGoalMinutes > 0) learningGoalDuration(settings.weeklyGoalMinutes * 60L) else "未开启"
                     SettingRow(Icons.Outlined.Flag, "学习目标", "每日 $daily · 每周 $weekly", !busy,
                         Modifier.testTag("profile-goals"), onGoals)
+                    SettingsDivider()
+                    SettingRow(Icons.Outlined.NotificationsActive, "专注率提醒",
+                        if (settings.focusRateThreshold == 0) "已关闭" else "低于 ${settings.focusRateThreshold}%",
+                        !busy, Modifier.testTag("profile-focus-rate"), onRate)
                     SettingsDivider()
                     Text("自动化", Modifier.padding(start = 12.dp, top = 10.dp, bottom = 2.dp),
                         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)

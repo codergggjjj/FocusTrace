@@ -78,6 +78,7 @@ internal object BackupFormat {
             put("focusBackgroundSelectedId", value.focusBackgroundSelectedId)
             put("dailyGoalMinutes", value.dailyGoalMinutes)
             put("weeklyGoalMinutes", value.weeklyGoalMinutes)
+            put("focusRateThreshold", value.focusRateThreshold)
         })
     }.toString()
 
@@ -136,7 +137,10 @@ internal object BackupFormat {
             focusBackgroundSelectedId = prefs.getString("focusBackgroundSelectedId"),
             focusBackgroundCustomPath = null,
             dailyGoalMinutes = if (prefs.has("dailyGoalMinutes")) prefs.getInt("dailyGoalMinutes") else 0,
-            weeklyGoalMinutes = if (prefs.has("weeklyGoalMinutes")) prefs.getInt("weeklyGoalMinutes") else 0)
+            weeklyGoalMinutes = if (prefs.has("weeklyGoalMinutes")) prefs.getInt("weeklyGoalMinutes") else 0,
+            focusRateThreshold = if (prefs.has("focusRateThreshold")) {
+                requireNotNull((prefs.get("focusRateThreshold") as? Int)?.takeIf { it in 0..100 }) { "专注率阈值无效" }
+            } else com.focustrace.data.datastore.DEFAULT_FOCUS_RATE_THRESHOLD)
         val data = BackupData(root.getLong("createdAt"), categories, tasks, sessions, distractions, settings, image)
         validate(data)
         if (version == VERSION) return data
@@ -190,6 +194,7 @@ internal object BackupFormat {
             data.settings.distractionThreshold in 0..86400 &&
             data.settings.dailyGoalMinutes in 0..MAX_DAILY_GOAL_MINUTES &&
             data.settings.weeklyGoalMinutes in 0..MAX_WEEKLY_GOAL_MINUTES &&
+            data.settings.focusRateThreshold in 0..100 &&
             data.settings.focusBackgroundSelectedId in FocusBackgrounds.ids &&
             data.settings.focusBackgroundIds.all { it in FocusBackgrounds.ids }) { "备份设置无效" }
     }

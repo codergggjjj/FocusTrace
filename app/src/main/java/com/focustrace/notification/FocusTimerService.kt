@@ -234,6 +234,7 @@ class FocusTimerService : Service() {
             stopTimerService()
             return false
         }
+        container.focusRate.check(activeSession)
         val key = listOf(activeSession.id, activeSession.status, activeSession.backgroundWall != null,
             activeSession.anchorWall, activeSession.elapsedMillis).joinToString(":")
         if (key != lastNotificationKey) {

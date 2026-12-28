@@ -37,7 +37,7 @@ class ProfileLayoutTest {
                     Box(Modifier.width(288.dp).verticalScroll(rememberScrollState())) {
                         ProfileSettingsGroups(settings.value, busy.value, true,
                             { actions += "edit" }, { actions += "goals" }, { actions += "theme" },
-                            { actions += "background" }, { actions += "music" }, { settings.value = it })
+                            { actions += "background" }, { actions += "music" }, { settings.value = it }, { actions += "focus-rate" })
                     }
                 }
             }
@@ -53,7 +53,7 @@ class ProfileLayoutTest {
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { action -> action(layouts) }
         assertFalse(layouts.first().hasVisualOverflow)
         compose.onNodeWithText("编辑设置").performScrollTo().performClick()
-        listOf("goals", "theme", "background", "music").forEach { name ->
+        listOf("goals", "theme", "background", "music", "focus-rate").forEach { name ->
             compose.onNodeWithTag("profile-$name").performScrollTo().assertIsDisplayed().performClick()
         }
         val prior = settings.value
@@ -61,7 +61,7 @@ class ProfileLayoutTest {
         compose.onNodeWithTag("profile-自动开始下一轮").performScrollTo().performClick()
         compose.onNodeWithTag("profile-完成提示音").performScrollTo().performClick()
         compose.runOnIdle {
-            assertEquals(listOf("edit", "edit", "edit", "edit", "goals", "theme", "background", "music"), actions)
+            assertEquals(listOf("edit", "edit", "edit", "edit", "goals", "theme", "background", "music", "focus-rate"), actions)
             assertEquals(!prior.autoStartBreak, settings.value.autoStartBreak)
             assertEquals(!prior.autoStartFocus, settings.value.autoStartFocus)
             assertEquals(!prior.soundEnabled, settings.value.soundEnabled)

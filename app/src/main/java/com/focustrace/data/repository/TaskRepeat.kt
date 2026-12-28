@@ -16,6 +16,10 @@ object TaskRepeat {
     fun groups(templates: List<TaskEntity>): Collection<List<TaskEntity>> =
         templates.groupBy { key(it, it.repeatType) }.values
 
+    internal fun sameRule(first: TaskEntity, second: TaskEntity): Boolean =
+        isRecurring(first.repeatType) && isRecurring(second.repeatType) &&
+            key(first, first.repeatType) == key(second, second.repeatType)
+
     // Retain independent one-off tasks, including those that happen to have the same title.
     fun pending(tasks: List<TaskEntity>, date: LocalDate): List<TaskEntity> {
         val today = date.toString()

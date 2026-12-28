@@ -13,6 +13,7 @@ class SettingsRepository(private val store: SettingsDataStore, private val image
     internal suspend fun setPhoneStudy(sessionKey: String, enabled: Boolean) = store.setPhoneStudy(sessionKey, enabled)
     suspend fun setTheme(mode: ThemeMode) = store.setTheme(mode)
     suspend fun setDistractionThreshold(seconds: Int) = store.setDistractionThreshold(seconds)
+    suspend fun setFocusRateThreshold(percent: Int) = store.setFocusRateThreshold(percent)
     suspend fun setLearningGoals(daily: Int, weekly: Int) = store.setLearningGoals(daily, weekly)
     internal suspend fun claimGoalCelebration(period: StatisticsPeriod, start: LocalDate, targetMinutes: Int) =
         store.claimGoalCelebration(period, start, targetMinutes)

@@ -138,4 +138,82 @@ class RepeatingTaskTest {
             }
         } finally { db.close() }
     }
+
+    @Test fun stopRepeatArchivesUnfinishedCopiesAndEquivalentRulesWithoutLosingHistory() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), FocusTraceDatabase::class.java).build()
+        try {
+            val dao = db.taskDao()
+            val sessions = db.focusSessionDao()
+            val date = LocalDate.of(2026, 12, 28)
+            val group = TaskIdentity.newGroup()
+            val root = TaskEntity(title = "Read", repeatType = "DAILY", targetMinutes = 25,
+                createdAt = 1, updatedAt = 1, repeatLastDate = date.minusDays(1).toString(), taskGroupId = group)
+            val first = dao.insert(root)
+            val second = dao.insert(root.copy(title = " read ", completed = true))
+            val independent = dao.insert(root.copy(repeatType = "WEEKDAYS"))
+            val plain = dao.insert(root.copy(repeatType = "NONE"))
+            val child = root.copy(repeatType = "NONE", repeatLastDate = null,
+                repeatParentId = first, repeatDate = date.toString())
+            val current = dao.insert(child)
+            val old = dao.insert(child.copy(repeatParentId = second, repeatDate = date.minusDays(1).toString()))
+            val completed = dao.insert(child.copy(repeatDate = date.minusDays(2).toString(), completed = true))
+            val start = com.focustrace.statistics.statisticsRange(date, com.focustrace.statistics.StatisticsPeriod.DAY,
+                java.time.ZoneId.systemDefault()).startMillis
+            val recorded = com.focustrace.data.local.entity.FocusSessionEntity(taskId = old,
+                taskTitleSnapshot = "read", taskGroupId = group, type = 1, startTime = start,
+                endTime = start + 600_000L, plannedSeconds = 0, focusSeconds = 600, status = 4)
+            val session = sessions.insert(recorded)
+            val distraction = com.focustrace.data.local.entity.DistractionEventEntity(sessionId = session,
+                backgroundTime = start, foregroundTime = start + 5000, durationSeconds = 5)
+            db.distractionDao().insert(distraction)
+
+            // Deleting just one occurrence must leave both rules running.
+            dao.archiveTask(current)
+            assertFalse(dao.getTask(first)!!.archived)
+            assertEquals("DAILY", dao.getTask(second)!!.repeatType)
+            dao.refreshRepeats(date.plusDays(1), 3L)
+            assertEquals(1, dao.getAll().first().count { it.repeatDate == date.plusDays(1).toString()
+                && it.repeatParentId in setOf(first, second) })
+            // Stop from a previously generated copy, alongside a possible automatic refresh.
+            coroutineScope {
+                launch { dao.stopRepeating(old, 4L) }
+                launch { dao.refreshRepeats(date.plusDays(2), 5L) }
+            }
+            dao.refreshRepeats(date.plusDays(3), 6L)
+            dao.stopRepeating(first, 7L) // idempotent
+            val all = dao.identityTasks()
+            assertTrue(dao.getTask(first)!!.archived)
+            assertEquals("NONE", dao.getTask(second)!!.repeatType)
+            assertTrue(dao.getTask(second)!!.completed && !dao.getTask(second)!!.archived)
+            assertTrue(all.filter { it.repeatParentId in setOf(first, second) && !it.completed }.all { it.archived })
+            assertFalse(dao.getTask(completed)!!.archived)
+            assertFalse(dao.getTask(plain)!!.archived)
+            assertFalse(dao.getTask(independent)!!.archived)
+            assertTrue(all.any { it.repeatParentId == independent && it.repeatDate == date.plusDays(3).toString() })
+            assertEquals(recorded.copy(id = session), sessions.getSession(session))
+            assertEquals(5L, db.backupDao().distractions().single().durationSeconds)
+        } finally { db.close() }
+    }
+
+    @Test fun stoppingRuleWhileItsOccurrenceIsTimingIsRejected() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), FocusTraceDatabase::class.java).build()
+        try {
+            val dao = db.taskDao()
+            val root = TaskEntity(title = "Running", repeatType = "DAILY", targetMinutes = 25,
+                createdAt = 1, updatedAt = 1, repeatLastDate = "2026-12-27")
+            val id = dao.insert(root)
+            val child = dao.insert(root.copy(repeatType = "NONE", repeatLastDate = null,
+                repeatParentId = id, repeatDate = "2026-12-28"))
+            val session = db.focusSessionDao().insert(com.focustrace.data.local.entity.FocusSessionEntity(
+                taskId = child, taskTitleSnapshot = "Running", type = 1, startTime = 1000,
+                plannedSeconds = 0, focusSeconds = 0, status = 1))
+            try {
+                dao.stopRepeating(id, 5)
+                fail("Active timer must be protected")
+            } catch (_: IllegalStateException) { }
+            assertFalse(dao.getTask(id)!!.archived)
+            assertFalse(dao.getTask(child)!!.archived)
+            assertEquals(1, db.focusSessionDao().getSession(session)!!.status)
+        } finally { db.close() }
+    }
 }
