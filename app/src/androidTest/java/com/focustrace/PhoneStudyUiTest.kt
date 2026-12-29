@@ -83,6 +83,14 @@ class PhoneStudyUiTest {
             SystemClock.sleep(2200)
             returnToFocus()
             assertEquals(1, runBlocking { container.focusRepository.distractionsFor(outside.id).first().size })
+            // A real return from Settings settles the distraction and updates the
+            // on-screen rate without waiting for the first nine-minute checkpoint.
+            compose.waitUntil(5000) {
+                container.focusRate.sample.value?.let { it.sessionKey == "${outside.id}:${outside.startTime}" &&
+                    it.interval == 0L && it.percent < 100 } == true
+            }
+            val rate = checkNotNull(container.focusRate.sample.value).percent
+            compose.onNodeWithTag("focus-rate-value").performScrollTo().assertTextEquals("$rate%")
 
             mode.performScrollTo().performClick()
             expectMode(true)

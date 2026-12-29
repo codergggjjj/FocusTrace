@@ -20,8 +20,11 @@ internal data class FocusRateClaim(val sample: FocusRateSample, val newlyClaimed
  * Match the report's focus/(focus+distraction) formula. Count the current departure
  * using the threshold captured when it began; pause/rest never advance the interval.
  */
-internal fun focusRateSample(session: FocusSessionEntity, at: TimerInstant, elapsed: Long): FocusRateSample? {
-    if (session.status != FocusStatus.FOCUSING.code) return null
+internal fun focusRateSample(session: FocusSessionEntity, at: TimerInstant, elapsed: Long,
+    allowEarlySettled: Boolean = false): FocusRateSample? {
+    if (session.status != FocusStatus.FOCUSING.code &&
+        !(allowEarlySettled && session.status == FocusStatus.PAUSED.code)) return null
+    if (allowEarlySettled && session.backgroundWall != null) return null
     val pending = session.backgroundWall?.let { background ->
         (if (session.backgroundBoot >= 0 && session.backgroundBoot == at.boot)
             at.elapsed - session.backgroundElapsed else at.wall - background).coerceAtLeast(0)
@@ -35,7 +38,7 @@ internal fun focusRateSample(session: FocusSessionEntity, at: TimerInstant, elap
     val distracted = session.distractionSeconds.coerceAtLeast(0) * 1000L +
         if (qualifies) (pending / 1000) * 1000 else 0L
     val total = effective + distracted
-    if (total < FOCUS_RATE_INTERVAL_MS) return null
+    if (total <= 0 || (!allowEarlySettled && total < FOCUS_RATE_INTERVAL_MS)) return null
     return FocusRateSample(session.phoneStudyKey, total / FOCUS_RATE_INTERVAL_MS,
         (100.0 * effective / total).roundToInt().coerceIn(0, 100))
 }
@@ -54,15 +57,37 @@ internal class FocusRateMonitor(
     private val lock = Mutex()
     private val _sample = MutableStateFlow<FocusRateSample?>(null)
     val sample = _sample.asStateFlow()
+    // The display can refresh between checks; keep the reminder checkpoint distinct.
+    private var lastPeriodic: FocusRateSample? = null
+    private var lastSettled: Pair<String, Int>? = null
     private var retryAfter = 0L
     private var retryKey: String? = null
 
+    /** A Room emission with a new completed distraction refreshes immediately, even before nine minutes. */
+    suspend fun onSessionChanged(session: FocusSessionEntity?) = lock.withLock {
+        refreshSettled(session)
+    }
+
+    private fun refreshSettled(session: FocusSessionEntity?) {
+        if (session == null || session.backgroundWall != null || session.distractionCount <= 0 ||
+            session.status !in listOf(FocusStatus.FOCUSING.code, FocusStatus.PAUSED.code)) return
+        val previous = lastSettled
+        val key = session.phoneStudyKey
+        if (previous?.first == key && previous.second >= session.distractionCount) return
+        val at = clock.snapshot()
+        val reading = focusRateSample(session, at, elapsedAt(session, at), allowEarlySettled = true) ?: return
+        lastSettled = key to session.distractionCount
+        _sample.value = reading
+    }
+
     suspend fun check(session: FocusSessionEntity?) {
-        if (session == null || session.status != FocusStatus.FOCUSING.code) return
+        if (session == null) return
         lock.withLock {
+            refreshSettled(session)
+            if (session.status != FocusStatus.FOCUSING.code) return@withLock
             val at = clock.snapshot()
             val measured = focusRateSample(session, at, elapsedAt(session, at)) ?: return@withLock
-            val previous = _sample.value
+            val previous = lastPeriodic
             if (previous?.sessionKey == measured.sessionKey && previous.interval >= measured.interval) return@withLock
             if (retryKey == measured.sessionKey && at.elapsed < retryAfter) return@withLock
             val result = try {
@@ -79,7 +104,11 @@ internal class FocusRateMonitor(
                 return@withLock
             }
             retryKey = null
-            _sample.value = result.sample
+            lastPeriodic = result.sample
+            // On restart a previously claimed checkpoint may be older than the
+            // settled-distraction reading we just displayed. Do not roll back the UI.
+            if (result.newlyClaimed || _sample.value?.sessionKey != result.sample.sessionKey)
+                _sample.value = result.sample
             if (result.shouldRemind) remind(result)
         }
     }

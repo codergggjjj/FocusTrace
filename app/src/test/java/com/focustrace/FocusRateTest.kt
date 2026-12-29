@@ -85,4 +85,61 @@ class FocusRateTest {
         m.check(current.copy(id = 8))
         assertEquals("8:1000", m.sample.value?.sessionKey)
     }
+
+    @Test fun eachSettledDistractionRefreshesEvenBeforeNineMinutesWithoutClaimingCheckpoint() = runBlocking {
+        val clock = object : TimerClock {
+            var time = 0L
+            override fun wall() = 1000 + time
+            override fun elapsed() = time
+            override fun boot() = 1
+        }
+        var claims = 0
+        var reminders = 0
+        val monitor = FocusRateMonitor(clock, { row, _ -> row.elapsedMillis },
+            { sample -> claims++; FocusRateClaim(sample, true, 90, false) }, { reminders++ })
+        val first = session.copy(elapsedMillis = 60000, distractionSeconds = 30, distractionCount = 1)
+        monitor.onSessionChanged(first.copy(backgroundWall = 61000))
+        assertNull(monitor.sample.value)
+        monitor.onSessionChanged(first)
+        assertEquals(FocusRateSample("7:1000", 0, 67), monitor.sample.value)
+        monitor.check(first.copy(elapsedMillis = 90000))
+        assertEquals(67, monitor.sample.value?.percent) // Normal time ticks do not refresh.
+        val second = first.copy(elapsedMillis = 180000, distractionSeconds = 120, distractionCount = 2)
+        monitor.onSessionChanged(second)
+        assertEquals(60, monitor.sample.value?.percent)
+        assertEquals(0, claims)
+        assertEquals(0, reminders)
+        val atNine = second.copy(elapsedMillis = 420000)
+        monitor.check(atNine)
+        assertEquals(78, monitor.sample.value?.percent)
+        assertEquals(1L, monitor.sample.value?.interval)
+        assertEquals(1, claims)
+        assertEquals(1, reminders)
+        // A return in the same periodic interval changes the display but never repeats its alert.
+        val third = atNine.copy(distractionSeconds = 180, distractionCount = 3)
+        monitor.onSessionChanged(third)
+        assertEquals(70, monitor.sample.value?.percent)
+        monitor.check(third)
+        assertEquals(1, claims)
+        assertEquals(1, reminders)
+        assertEquals(70, monitor.sample.value?.percent)
+    }
+
+    @Test fun restartDoesNotReplaceNewerSettledReadingWithPreviouslyClaimedCheckpoint() = runBlocking {
+        val clock = object : TimerClock {
+            override fun wall() = 701000L
+            override fun elapsed() = 700000L
+            override fun boot() = 1
+        }
+        val old = FocusRateSample("7:1000", 1, 90)
+        var reminders = 0
+        val monitor = FocusRateMonitor(clock, { row, _ -> row.elapsedMillis },
+            { FocusRateClaim(old, false, 95, true) }, { reminders++ })
+        val settled = session.copy(elapsedMillis = 420000, distractionSeconds = 180, distractionCount = 1)
+        monitor.onSessionChanged(settled)
+        assertEquals(70, monitor.sample.value?.percent)
+        monitor.check(settled)
+        assertEquals(70, monitor.sample.value?.percent)
+        assertEquals(0, reminders)
+    }
 }

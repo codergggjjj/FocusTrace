@@ -2,7 +2,7 @@
 
 记录每一次专注，也看见每一次分心。
 
-[下载 FocusTrace v1.0.39 APK](https://github.com/codergggjjj/FocusTrace/releases/download/v1.0.39/FocusTrace-v1.0.39-performance.apk) · [发布范围与说明](docs/release-v1.0.39.md)
+[下载 FocusTrace v1.0.40 APK](https://github.com/codergggjjj/FocusTrace/releases/download/v1.0.40/FocusTrace-v1.0.40-performance.apk) · [发布范围与说明](docs/release-v1.0.40.md)
 
 此公开版本沿用既有 debug 签名，面向 Android 8.0 及以上，可在不卸载旧版的情况下覆盖升级。
 
@@ -149,4 +149,4 @@ docs/                阶段说明与验证结果
 桌面小组件可展示当天有效专注时长、学习目标进度与通用计时状态，点击打开专迹；仅在已安装小组件时观察本地数据，详见 [桌面专注小组件](docs/launcher-widget.md)。
 
 
-专注页面每累计 9 分钟有效专注与分心时长刷新本轮专注率（暂停和休息不计入），低于自定义阈值时提醒；可在「我的 → 专注率提醒」或计时页设置，默认 80%，0 表示关闭提醒。详见 [专注率提醒](docs/focus-rate.md)。
+专注页面每累计 9 分钟有效专注与分心时长刷新本轮专注率（暂停和休息不计入），每次分心结束返回时也立即刷新；低于自定义阈值时提醒；可在「我的 → 专注率提醒」或计时页设置，默认 80%，0 表示关闭提醒。详见 [专注率提醒](docs/focus-rate.md)。

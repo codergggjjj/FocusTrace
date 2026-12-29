@@ -35,8 +35,8 @@ internal fun FocusRateCard(sample: FocusRateSample?, threshold: Int, immersive: 
                     modifier = Modifier.testTag("focus-rate-value"))
                 Text(when {
                     low -> "低于目标 · 请保持专注"
-                    sample == null -> "满 9 分钟后更新"
-                    else -> "每 9 分钟更新"
+                    sample == null -> "9 分钟或分心返回后更新"
+                    else -> "每 9 分钟及分心后更新"
                 }, style = MaterialTheme.typography.bodySmall)
             }
             TextButton(onClick = onEdit, enabled = enabled,
@@ -70,7 +70,7 @@ internal fun FocusRateThresholdDialog(current: Int, busy: Boolean, onDismiss: ()
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth().testTag("focus-rate-threshold-input"),
                     supportingText = { Text(if (value == null) "请输入 0–100 的整数" else "0 表示关闭提醒") })
-                Text("每 9 分钟按本轮有效专注与分心时长计算，暂停和休息不计入。低于阈值时提醒。",
+                Text("每 9 分钟检查并提醒；分心返回时也立即刷新。暂停和休息不计入。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },

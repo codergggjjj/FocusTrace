@@ -138,9 +138,10 @@ class FocusViewModel(private val container: AppContainer) : ViewModel() {
         container.lifecycle.awaitEvents()
         publishSession(engine.refresh())
     }
-    private fun publishSession(s: FocusSessionEntity?) {
+    private suspend fun publishSession(s: FocusSessionEntity?) {
         updateTimer(s)
         _state.update { it.copy(ready = true, session = s) }
+        container.focusRate.onSessionChanged(s)
     }
     private fun updateTimer(s: FocusSessionEntity?): Long {
         val total = if (s?.status == 3) s.restSeconds else s?.plannedSeconds ?: 0

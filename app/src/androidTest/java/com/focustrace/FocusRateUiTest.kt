@@ -28,8 +28,8 @@ class FocusRateUiTest {
                 }
             }
         }
-        compose.onNodeWithText("满 9 分钟后更新").assertIsDisplayed()
-        compose.runOnIdle { sample.value = FocusRateSample("7:1000", 1, 75) }
+        compose.onNodeWithText("9 分钟或分心返回后更新").assertIsDisplayed()
+        compose.runOnIdle { sample.value = FocusRateSample("7:1000", 0, 75) }
         compose.onNodeWithTag("focus-rate-value").assertTextEquals("75%")
         compose.onNodeWithText("低于目标 · 请保持专注").assertIsDisplayed()
         compose.onNodeWithTag("focus-rate-edit").performClick()
