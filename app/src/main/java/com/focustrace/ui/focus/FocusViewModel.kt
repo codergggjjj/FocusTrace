@@ -22,6 +22,10 @@ data class FocusUiState(val ready: Boolean = false, val session: FocusSessionEnt
 data class TimerUiState(val remainingSeconds: Long = 0, val elapsedSeconds: Long = 0)
 class FocusViewModel(private val container: AppContainer) : ViewModel() {
     private val engine = container.pomodoro
+    internal val studyApps = container.settingsRepository.studyApps
+    internal fun setStudyApp(name: String, enabled: Boolean) = action {
+        container.settingsRepository.setStudyApp(name, enabled)
+    }
     private val _state = MutableStateFlow(FocusUiState())
     val uiState = _state.asStateFlow()
     private val _timer = MutableStateFlow(TimerUiState())

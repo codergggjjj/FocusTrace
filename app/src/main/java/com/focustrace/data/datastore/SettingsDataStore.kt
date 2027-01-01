@@ -163,6 +163,19 @@ class SettingsDataStore internal constructor(private val store: DataStore<Prefer
         }
         return checkNotNull(result)
     }
+    // Device-local package names. Never import permissions or selections from a backup.
+    private val studyAppsKey = stringSetPreferencesKey("study_apps")
+    internal val studyApps = store.data
+        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+        .map { it[studyAppsKey].orEmpty() }
+
+    internal suspend fun setStudyApp(name: String, enabled: Boolean) {
+        store.edit { p ->
+            val current = p[studyAppsKey].orEmpty()
+            p[studyAppsKey] = if (enabled) current + name else current - name
+        }
+    }
+
     internal val phoneStudySession = store.data
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
         .map { it[Keys.phoneStudySession] }

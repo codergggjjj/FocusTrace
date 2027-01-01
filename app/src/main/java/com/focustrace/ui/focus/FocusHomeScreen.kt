@@ -125,24 +125,30 @@ fun FocusHomeScreen(
                         color = if (immersive) Color.Black.copy(alpha = .42f) else MaterialTheme.colorScheme.surface,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth()
-                                .toggleable(state.phoneStudyEnabled, enabled = !state.busy, role = Role.Switch,
-                                    onValueChange = viewModel::setPhoneStudy)
-                                .testTag("phone-study-mode")
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("用手机学习", style = MaterialTheme.typography.titleSmall, color = foreground)
-                                Text(
-                                    if (state.phoneStudyEnabled) "切到其他应用仍计入专注" else "开启后，可切到其他应用学习",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (immersive) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                        Column {
+                            CompositionLocalProvider(LocalContentColor provides foreground) {
+                                StudyAppsRow(viewModel.studyApps, state.busy, state.error, viewModel::setStudyApp)
                             }
-                            Switch(checked = state.phoneStudyEnabled, onCheckedChange = null, enabled = !state.busy)
+                            HorizontalDivider(color = foreground.copy(alpha = .15f))
+                            Row(
+                                modifier = Modifier.fillMaxWidth()
+                                    .toggleable(state.phoneStudyEnabled, enabled = !state.busy, role = Role.Switch,
+                                        onValueChange = viewModel::setPhoneStudy)
+                                    .testTag("phone-study-mode")
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("用手机学习", style = MaterialTheme.typography.titleSmall, color = foreground)
+                                    Text(
+                                        if (state.phoneStudyEnabled) "本轮所有应用均计入专注" else "开启后，本轮允许使用所有应用",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (immersive) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(checked = state.phoneStudyEnabled, onCheckedChange = null, enabled = !state.busy)
+                            }
                         }
                     }
                 }

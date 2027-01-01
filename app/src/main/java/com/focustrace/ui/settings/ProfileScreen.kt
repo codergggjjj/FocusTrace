@@ -110,7 +110,8 @@ fun ProfileScreen(viewModel: SettingsViewModel, musicViewModel: MusicLibraryView
                 onBackground = { editingBackground = true },
                 onMusic = { editingMusic = true },
                 onSettingsChange = { viewModel.save(it) {} },
-                onRate = { viewModel.clearError(); editingFocusRate = true })
+                onRate = { viewModel.clearError(); editingFocusRate = true },
+                studyApps = { StudyAppsRow(viewModel.studyApps, busy, error, viewModel::setStudyApp) })
             if (!editing && !editingTheme) error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
         SettingsGroup("数据与应用") {
@@ -132,7 +133,8 @@ fun ProfileScreen(viewModel: SettingsViewModel, musicViewModel: MusicLibraryView
 @Composable
 internal fun ProfileSettingsGroups(settings: UserSettings, busy: Boolean, hasMusic: Boolean,
     onEdit: () -> Unit, onGoals: () -> Unit, onTheme: () -> Unit, onBackground: () -> Unit,
-    onMusic: () -> Unit, onSettingsChange: (UserSettings) -> Unit, onRate: () -> Unit = {}) {
+    onMusic: () -> Unit, onSettingsChange: (UserSettings) -> Unit, onRate: () -> Unit = {},
+    studyApps: (@Composable () -> Unit)? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -152,6 +154,10 @@ internal fun ProfileSettingsGroups(settings: UserSettings, busy: Boolean, hasMus
                         if (settings.focusRateThreshold == 0) "已关闭" else "低于 ${settings.focusRateThreshold}%",
                         !busy, Modifier.testTag("profile-focus-rate"), onRate)
                     SettingsDivider()
+                    if (studyApps != null) {
+                        studyApps()
+                        SettingsDivider()
+                    }
                     Text("自动化", Modifier.padding(start = 12.dp, top = 10.dp, bottom = 2.dp),
                         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     SettingSwitch(Icons.Outlined.PlayArrow, "自动开始休息", settings.autoStartBreak, !busy) {

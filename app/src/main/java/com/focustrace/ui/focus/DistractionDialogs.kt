@@ -86,7 +86,7 @@ fun DistractionThresholdDialog(current: Int, onDismiss: () -> Unit, onSave: (Int
                     Icon(Icons.Outlined.CheckCircleOutline, null, Modifier.size(18.dp), tint = colors.primary)
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("不计分心", style = MaterialTheme.typography.labelLarge, color = colors.onSurface)
-                        Text("锁屏、息屏、暂停和休息；开启「用手机学习」后切换应用。",
+                        Text("锁屏、息屏、暂停、休息和已授权的白名单应用。开启「用手机学习」后，本轮所有应用均免分心。",
                             style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     }
                 }

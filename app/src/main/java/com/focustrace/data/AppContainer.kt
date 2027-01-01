@@ -25,7 +25,11 @@ class AppContainer(context: Context) {
         settingsStore::claimFocusRate, com.focustrace.notification.FocusRateReminder(applicationContext)::post,
         latest = { database.focusSessionDao().latest() })
     val backupRepository = BackupRepository(applicationContext, database, settingsStore, backgroundImages)
-    val lifecycle = com.focustrace.lifecycle.FocusLifecycleCoordinator(pomodoro, settingsRepository, clock)
+    private val studyApps = com.focustrace.lifecycle.StudyAppTracker(applicationContext)
+    val lifecycle = com.focustrace.lifecycle.FocusLifecycleCoordinator(pomodoro, settingsRepository, clock, studyApps)
+    internal fun checkStudyApps() {
+        if (studyApps.active) lifecycle.checkStudyApps()
+    }
     val screenFocusMonitor = com.focustrace.lifecycle.ScreenFocusMonitor(applicationContext, lifecycle::transition)
     val focusAudioRepository = FocusAudioRepository(applicationContext)
     val focusAudioPlayer = com.focustrace.focus.FocusAudioPlayer(applicationContext, focusAudioRepository,

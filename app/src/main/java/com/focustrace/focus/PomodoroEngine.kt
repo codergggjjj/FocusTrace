@@ -30,6 +30,7 @@ class PomodoroEngine(private val db: FocusTraceDatabase, private val clock: Time
     private val lock = Mutex()
     private val dao = db.focusSessionDao()
     @Volatile private var foreground = true
+    internal suspend fun focusingKey() = dao.latest()?.takeIf { it.status == 1 }?.phoneStudyKey
     fun elapsed(s: FocusSessionEntity): Long = elapsedAt(s, clock.snapshot())
     internal fun elapsedAt(s: FocusSessionEntity, at: TimerInstant): Long {
         if (s.backgroundWall != null) return s.elapsedMillis

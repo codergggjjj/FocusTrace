@@ -8,6 +8,8 @@ import com.focustrace.statistics.StatisticsPeriod
 import java.time.LocalDate
 class SettingsRepository(private val store: SettingsDataStore, private val images: FocusBackgroundImageStore) {
     val settings = store.settings
+    internal val studyApps = store.studyApps
+    internal suspend fun setStudyApp(name: String, enabled: Boolean) = store.setStudyApp(name, enabled)
     internal val widgetDailyGoal = store.widgetDailyGoal
     internal val phoneStudySession = store.phoneStudySession
     internal suspend fun setPhoneStudy(sessionKey: String, enabled: Boolean) = store.setPhoneStudy(sessionKey, enabled)

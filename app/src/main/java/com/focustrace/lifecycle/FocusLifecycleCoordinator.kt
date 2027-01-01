@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.*
 internal class FocusLifecyclePendingException : IllegalStateException("分心记录尚未保存，正在恢复，请稍后重试。")
 
 internal data class LifecycleTransition(val foreground: Boolean, val exempt: Boolean, val at: TimerInstant,
-    var thresholdSeconds: Int? = null)
+    var thresholdSeconds: Int? = null, val checkApps: Boolean = false)
 
 /** Application-owned ordered queue; survives page changes and ViewModel cancellation. */
 class FocusLifecycleCoordinator internal constructor(
@@ -22,15 +22,31 @@ class FocusLifecycleCoordinator internal constructor(
     private val applyPhoneStudy: suspend (String, Boolean) -> Unit,
     private val waitBeforeRetry: suspend (Long) -> Unit = { delay(it) }
 ) {
-    constructor(engine: PomodoroEngine, settings: SettingsRepository, clock: TimerClock) : this(
+    internal constructor(engine: PomodoroEngine, settings: SettingsRepository, clock: TimerClock,
+        tracker: StudyAppTracker) : this(
         clock, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
         { event ->
-            if (event.exempt) engine.onScreenExempt(event.at)
-            else if (event.foreground) engine.onForeground(event.at)
-            else {
+            suspend fun leave(at: TimerInstant, phone: String?) {
                 val seconds = event.thresholdSeconds ?: settings.settings.first().distractionThreshold
                     .also { event.thresholdSeconds = it }
-                engine.onBackground(seconds, event.at, settings.phoneStudySession.first())
+                engine.onBackground(seconds, at, phone)
+            }
+            if (event.checkApps || event.foreground || event.exempt) {
+                tracker.advance(event.at) { allowed, at ->
+                    if (allowed) engine.onScreenExempt(at) else leave(at, null)
+                }
+                if (!event.checkApps) {
+                    tracker.reset()
+                    if (event.exempt) engine.onScreenExempt(event.at) else engine.onForeground(event.at)
+                }
+            } else {
+                tracker.reset()
+                val phone = settings.phoneStudySession.first()
+                val apps = settings.studyApps.first()
+                val key = if (apps.isEmpty()) null else engine.focusingKey()
+                if (key != null && key != phone && tracker.start(event.at, apps)) {
+                    engine.onScreenExempt(event.at)
+                } else leave(event.at, phone)
             }
         },
         { key, enabled -> settings.setPhoneStudy(key, enabled) }
@@ -108,6 +124,11 @@ class FocusLifecycleCoordinator internal constructor(
                 }
             }
         }
+    }
+
+    internal fun checkStudyApps() {
+        if (_error.value == null) events.trySend(Event.Transition(
+            LifecycleTransition(false, false, clock.snapshot(), checkApps = true)))
     }
 
     fun transition(foreground: Boolean, exempt: Boolean) {

@@ -169,6 +169,10 @@ class SettingsViewModel(private val repository: SettingsRepository, private val 
         changeSettings(done) { repository.setFocusRateThreshold(percent) }
     fun saveLearningGoals(daily: Int, weekly: Int, done: () -> Unit) =
         changeSettings(done) { repository.setLearningGoals(daily, weekly) }
+    internal val studyApps = repository.studyApps
+    internal fun setStudyApp(name: String, enabled: Boolean) = changeSettings({}) {
+        repository.setStudyApp(name, enabled)
+    }
     fun clearError() { _error.value = null }
     private fun changeSettings(done: () -> Unit, action: suspend () -> Unit) {
         if (_busy.value) return

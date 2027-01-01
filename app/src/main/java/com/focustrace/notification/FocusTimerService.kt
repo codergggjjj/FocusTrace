@@ -96,6 +96,7 @@ class FocusTimerService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_PAUSE -> performAction {
+                container.checkStudyApps()
                 container.lifecycle.awaitEvents()
                 container.pomodoro.pause()
                 refreshAndPublish(allowCompletion = false, forceRefresh = true)
@@ -108,6 +109,7 @@ class FocusTimerService : Service() {
                 refreshAndPublish(allowCompletion = false, forceRefresh = true)
             }
             ACTION_FINISH -> performAction {
+                container.checkStudyApps()
                 container.lifecycle.awaitEvents()
                 container.pomodoro.finish()
                 stopTimerService()
@@ -205,6 +207,7 @@ class FocusTimerService : Service() {
 
     private suspend fun refreshAndPublish(allowCompletion: Boolean, forceRefresh: Boolean = false): Boolean {
         container.screenFocusMonitor.checkState()
+        if (observedSession?.status == 1) container.checkStudyApps()
         container.lifecycle.awaitEvents()
         if (!observationReady && !forceRefresh) {
             if (observationFailed) return showRecoveryNotification()
