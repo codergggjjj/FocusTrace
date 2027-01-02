@@ -79,6 +79,7 @@ class StatisticsViewModel(repository: StatisticsRepository,
     fun deleteRecord(id: Long, onSuccess: () -> Unit) = changeRecord(onSuccess) { focusRepository.deleteRecord(id) }
     private val period = savedState.getStateFlow("statisticsPeriod", StatisticsPeriod.DAY.name)
     private val anchor = savedState.getStateFlow<Long?>("statisticsAnchor", null)
+    internal val calendarMonthOverride = savedState.getStateFlow<Long?>("statisticsCalendarMonth", null)
     private val reload = MutableStateFlow(0)
     private val calendar = flow {
         while (currentCoroutineContext().isActive) { val zone = ZoneId.systemDefault(); emit(LocalDate.now(zone) to zone); delay(30000) }
@@ -118,20 +119,33 @@ class StatisticsViewModel(repository: StatisticsRepository,
         }
     }.stateIn(viewModelScope, resultSharing, LoadState.Loading)
 
-    internal fun heatmapQuery(request: DashboardRequest): HeatmapRequest? {
-        val selected = request.selection
+    internal fun calendarMonth(selected: StatisticsSelection, monthOverride: Long?): YearMonth {
         val today = selected.today
-        val monthAnchor = if (selected.period == StatisticsPeriod.YEAR) {
-            if (selected.range.start.year == today.year) today.withDayOfMonth(1)
-            else selected.range.endExclusive.minusMonths(1).withDayOfMonth(1)
+        val default = if (selected.period == StatisticsPeriod.YEAR) {
+            if (selected.range.start.year == today.year) today
+            else selected.range.endExclusive.minusDays(1)
         } else selected.range.start
-        // The screen uses the dashboard for MONTH; do not query it twice.
-        return if (selected.period == StatisticsPeriod.MONTH) null
-        else HeatmapRequest(statisticsRange(monthAnchor, StatisticsPeriod.MONTH, selected.range.zone),
-            request.filter, request.revision)
+        return minOf(YearMonth.from(monthOverride?.let(LocalDate::ofEpochDay) ?: default), YearMonth.from(today))
     }
-    internal val heatmapRequest = dashboardRequest.map(::heatmapQuery).distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), heatmapQuery(dashboardRequest.value))
+    internal fun heatmapQuery(request: DashboardRequest, monthOverride: Long?): HeatmapRequest? {
+        val selected = request.selection
+        val range = statisticsRange(calendarMonth(selected, monthOverride).atDay(1), StatisticsPeriod.MONTH, selected.range.zone)
+        // Only reuse the dashboard when it represents exactly this calendar month.
+        return if (selected.period == StatisticsPeriod.MONTH && selected.range == range) null
+        else HeatmapRequest(range, request.filter, request.revision)
+    }
+    internal val heatmapRequest = combine(dashboardRequest, calendarMonthOverride, ::heatmapQuery).distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000),
+            heatmapQuery(dashboardRequest.value, calendarMonthOverride.value))
+    fun shiftCalendarMonth(direction: Int) {
+        if (direction != -1 && direction != 1) return
+        val zone = ZoneId.systemDefault()
+        val selected = selection(period.value, anchor.value, LocalDate.now(zone), zone)
+        val target = calendarMonth(selected, calendarMonthOverride.value).plusMonths(direction.toLong())
+        if (target > YearMonth.from(selected.today)) return
+        savedState["statisticsCalendarMonth"] = target.atDay(1).toEpochDay()
+    }
+    private fun resetCalendarMonth() { savedState.set<Long?>("statisticsCalendarMonth", null) }
     internal val heatmapFrame = heatmapRequest.flatMapLatest { query ->
         if (query == null) flowOf(HeatmapFrame(null, LoadState.Loading))
         else repository.statistics(query.range, taskId = null, title = query.filter.title,
@@ -142,10 +156,12 @@ class StatisticsViewModel(repository: StatisticsRepository,
         if (expected != null && frame.request == expected) frame.state else LoadState.Loading
     }.stateIn(viewModelScope, resultSharing, LoadState.Loading)
     fun viewDay(date: LocalDate) {
+        if (date > LocalDate.now()) return
+        resetCalendarMonth()
         savedState["statisticsAnchor"] = date.toEpochDay()
         savedState["statisticsPeriod"] = StatisticsPeriod.DAY.name
     }
-    fun choose(period: StatisticsPeriod) { savedState["statisticsAnchor"] = null; savedState["statisticsPeriod"] = period.name }
+    fun choose(period: StatisticsPeriod) { resetCalendarMonth(); savedState["statisticsAnchor"] = null; savedState["statisticsPeriod"] = period.name }
     fun selectTask(task: TaskEntity?) {
         val choice = TaskChoice(task?.title?.trim(), task?.taskGroupId)
         taskChoice.value = choice
@@ -153,9 +169,9 @@ class StatisticsViewModel(repository: StatisticsRepository,
         savedState["statisticsTaskGroupId"] = choice.groupId
     }
     fun selectDate(date: LocalDate) {
-        if (date <= LocalDate.now()) savedState["statisticsAnchor"] = date.toEpochDay()
+        if (date <= LocalDate.now()) { resetCalendarMonth(); savedState["statisticsAnchor"] = date.toEpochDay() }
     }
-    fun current() { savedState["statisticsAnchor"] = null }
+    fun current() { resetCalendarMonth(); savedState["statisticsAnchor"] = null }
     fun shift(direction: Int) {
         val zone = ZoneId.systemDefault()
         val selected = selection(period.value, anchor.value, LocalDate.now(zone), zone)
@@ -166,6 +182,7 @@ class StatisticsViewModel(repository: StatisticsRepository,
             StatisticsPeriod.MONTH -> selected.range.start.plusMonths(direction.toLong())
             StatisticsPeriod.YEAR -> selected.range.start.plusYears(direction.toLong())
         }
+        resetCalendarMonth()
         savedState["statisticsAnchor"] = next.toEpochDay()
     }
     // Recheck the live request/frame, not just the composable's cached card, at the moment of tapping export.

@@ -1,6 +1,8 @@
 package com.focustrace.ui.statistics
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -9,6 +11,7 @@ import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -34,6 +37,7 @@ import com.focustrace.statistics.*
 import com.focustrace.ui.components.*
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 
 @Composable
@@ -160,17 +164,42 @@ internal fun FocusDetailsDialog(summary: StatisticsSummary, insights: FocusInsig
 
 @Composable
 internal fun FocusCalendarTimeline(calendar: LoadState<StatisticsSummary>, summary: StatisticsSummary,
+    month: YearMonth, canNextMonth: Boolean, onShiftMonth: (Int) -> Unit,
     selectedDate: LocalDate?, wide: Boolean, onSelectDay: (LocalDate) -> Unit, onRetry: () -> Unit,
     onAdd: () -> Unit, onAll: () -> Unit, onEdit: (Long) -> Unit, onReport: (Long) -> Unit) {
-    val month = (calendar as? LoadState.Ready)?.value?.range?.start
-    StatisticsSection("专注日历", month?.let { "${it.year} 年 ${it.monthValue} 月" },
+    val shiftMonth by rememberUpdatedState(onShiftMonth)
+    val canGoNext by rememberUpdatedState(canNextMonth)
+    StatisticsSection("专注日历", null,
         modifier = Modifier.testTag("calendar-timeline")) {
         val width = if (wide) Modifier.widthIn(max = 520.dp).align(Alignment.CenterHorizontally) else Modifier
         Column(width.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            when (calendar) {
-                is LoadState.Ready -> FocusHeatmap(calendar.value, selectedDate, onSelectDay = onSelectDay)
-                is LoadState.Error -> TextButton(onClick = onRetry) { Text("日历加载失败，点击重试") }
-                LoadState.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { onShiftMonth(-1) }, modifier = Modifier.testTag("calendar-previous-month")) {
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "日历上个月")
+                }
+                Text("${month.year} 年 ${month.monthValue} 月", Modifier.weight(1f).testTag("calendar-month"),
+                    style = MaterialTheme.typography.titleSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                IconButton(onClick = { onShiftMonth(1) }, enabled = canNextMonth,
+                    modifier = Modifier.testTag("calendar-next-month")) {
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "日历下个月")
+                }
+            }
+            Box(Modifier.fillMaxWidth().pointerInput(Unit) {
+                var distance = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { distance = 0f },
+                    onHorizontalDrag = { change, amount -> change.consume(); distance += amount },
+                    onDragEnd = {
+                        if (distance > 40.dp.toPx()) shiftMonth(-1)
+                        else if (distance < -40.dp.toPx() && canGoNext) shiftMonth(1)
+                    }
+                )
+            }.testTag("calendar-swipe")) {
+                when (calendar) {
+                    is LoadState.Ready -> FocusHeatmap(calendar.value, selectedDate, onSelectDay = onSelectDay)
+                    is LoadState.Error -> TextButton(onClick = onRetry) { Text("日历加载失败，点击重试") }
+                    LoadState.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
             }
             Column {
                 HorizontalDivider(Modifier.testTag("calendar-divider"),

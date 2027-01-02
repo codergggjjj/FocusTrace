@@ -60,7 +60,9 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, wide: Boolean, onReport: (L
     val displayed = frame?.displayed?.selection ?: selection
     val cachedDashboard = frame?.value
     val currentDashboard = cachedDashboard.takeIf { interactive }
-    val heatmapRequest = viewModel.heatmapQuery(request)
+    val calendarOverride by viewModel.calendarMonthOverride.collectAsStateWithLifecycle()
+    val calendarMonth = viewModel.calendarMonth(selection, calendarOverride)
+    val heatmapRequest = viewModel.heatmapQuery(request, calendarOverride)
     val heatmapFrame by viewModel.heatmapFrame.collectAsStateWithLifecycle()
     val heatmap = heatmapFrame.state.takeIf { heatmapFrame.request == heatmapRequest } ?: LoadState.Loading
     val queryError = frame?.error.takeIf { frame?.requested == request }
@@ -260,10 +262,13 @@ fun StatisticsScreen(viewModel: StatisticsViewModel, wide: Boolean, onReport: (L
                 StatisticsPane(interactive) { FocusRhythm(value.current) }
             }
             item(key = "heatmap", contentType = "calendar-timeline", span = { GridItemSpan(maxLineSpan) }) {
-                val calendar = if (displayed.period == StatisticsPeriod.MONTH) LoadState.Ready(value.current) else heatmap
+                val calendar = if (heatmapRequest == null) currentDashboard?.current?.let { LoadState.Ready(it) } ?: LoadState.Loading else heatmap
                 StatisticsPane(interactive) {
                     FocusCalendarTimeline(
                         calendar = calendar, summary = value.current,
+                        month = calendarMonth,
+                        canNextMonth = calendarMonth < YearMonth.from(selection.today),
+                        onShiftMonth = viewModel::shiftCalendarMonth,
                         selectedDate = displayed.range.start.takeIf { displayed.period == StatisticsPeriod.DAY },
                         wide = wide, onSelectDay = { if (interactive) viewModel.viewDay(it) }, onRetry = viewModel::retry,
                         onAdd = { if (interactive) { editingId = null; viewModel.clearEditError(); editorOpen = true } },

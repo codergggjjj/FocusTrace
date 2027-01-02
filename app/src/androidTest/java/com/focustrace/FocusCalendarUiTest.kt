@@ -25,6 +25,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 
 class FocusCalendarUiTest {
@@ -80,7 +81,7 @@ class FocusCalendarUiTest {
             Column(Modifier.width(328.dp).verticalScroll(rememberScrollState())) {
                 FocusCalendarTimeline(LoadState.Ready(month),
                     summarizeStatistics(records, statisticsRange(selected, StatisticsPeriod.DAY, zone)),
-                    selected, false, onSelectDay = { selected = it }, onRetry = {},
+                    YearMonth.from(date), true, {}, selected, false, onSelectDay = { selected = it }, onRetry = {},
                     onAdd = { added++ }, onAll = { opened++ }, onEdit = { edited = it }, onReport = { reported = it })
             }
         } }
@@ -109,4 +110,38 @@ class FocusCalendarUiTest {
         compose.onNodeWithTag("timeline-session-3").assertDoesNotExist()
         compose.onNodeWithTag("timeline-session-2").performScrollTo().assertIsDisplayed()
     }
+    @Test fun monthButtonsAndSwipesNavigateAcrossYearsWithoutSelectingADay() {
+        val january = YearMonth.of(2024, 1)
+        val date = january.atDay(15)
+        val zone = ZoneId.systemDefault()
+        var month by mutableStateOf(january)
+        var selected by mutableStateOf(date)
+        compose.setContent { FocusTraceTheme(ThemeMode.LIGHT) {
+            Column(Modifier.width(328.dp).verticalScroll(rememberScrollState())) {
+                FocusCalendarTimeline(
+                    LoadState.Ready(summarizeStatistics(emptyList(), statisticsRange(month.atDay(1), StatisticsPeriod.MONTH, zone))),
+                    summarizeStatistics(emptyList(), statisticsRange(selected, StatisticsPeriod.DAY, zone)),
+                    month, month < january, { month = month.plusMonths(it.toLong()) }, selected, false,
+                    onSelectDay = { selected = it }, onRetry = {}, onAdd = {}, onAll = {}, onEdit = {}, onReport = {}
+                )
+            }
+        } }
+        compose.onNodeWithTag("calendar-next-month").assertIsNotEnabled()
+        compose.onNodeWithTag("calendar-previous-month").performClick()
+        compose.onNodeWithTag("calendar-month").assertTextEquals("2023 年 12 月")
+        val december = LocalDate.of(2023, 12, 15)
+        compose.onNodeWithTag("heat-day-$date").assertDoesNotExist()
+        compose.onNodeWithTag("heat-day-$december").assertIsNotSelected()
+        compose.runOnIdle { assertEquals(date, selected) }
+        compose.onNodeWithTag("calendar-swipe").performScrollTo().performTouchInput { swipeRight() }
+        compose.onNodeWithTag("calendar-month").assertTextEquals("2023 年 11 月")
+        compose.onNodeWithTag("calendar-swipe").performScrollTo().performTouchInput { swipeLeft() }
+        compose.onNodeWithTag("calendar-month").assertTextEquals("2023 年 12 月")
+        compose.onNodeWithTag("heat-day-$december").performScrollTo().performClick().assertIsSelected()
+        compose.runOnIdle { assertEquals(december, selected) }
+        compose.onNodeWithTag("calendar-next-month").performScrollTo().performClick()
+        compose.onNodeWithTag("calendar-month").assertTextEquals("2024 年 1 月")
+        compose.onNodeWithTag("calendar-next-month").assertIsNotEnabled()
+    }
+
 }

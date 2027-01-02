@@ -89,6 +89,30 @@ class StatisticsTest {
         } finally { vm.viewModelScope.cancel(); db.close() }
     }
 
+    @Test fun calendarMonthNavigationKeepsDashboardAndUsesExactQuery() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), FocusTraceDatabase::class.java).build()
+        val dao = db.focusSessionDao()
+        val vm = com.focustrace.ui.statistics.StatisticsViewModel(StatisticsRepository(dao),
+            com.focustrace.data.repository.FocusRepository(dao, db.distractionDao()),
+            com.focustrace.data.repository.TaskRepository(db.taskDao()))
+        try {
+            vm.viewDay(LocalDate.of(2024, 1, 31))
+            val selection = kotlinx.coroutines.withTimeout(5000) { vm.selection.first { it.range.start == LocalDate.of(2024, 1, 31) } }
+            vm.shiftCalendarMonth(-1)
+            assertEquals(YearMonth.of(2023, 12), vm.calendarMonth(selection, vm.calendarMonthOverride.value))
+            val january = vm.dashboardRequest.first { it.selection == selection }
+            assertEquals(LocalDate.of(2023, 12, 1), vm.heatmapQuery(january, vm.calendarMonthOverride.value)?.range?.start)
+            assertEquals(LocalDate.of(2024, 1, 31), vm.selection.value.range.start)
+            vm.shiftCalendarMonth(1)
+            assertEquals(YearMonth.of(2024, 1), vm.calendarMonth(selection, vm.calendarMonthOverride.value))
+            vm.viewDay(LocalDate.of(2024, 2, 29))
+            assertNull(vm.calendarMonthOverride.value)
+            vm.current()
+            vm.shiftCalendarMonth(1)
+            assertNull(vm.calendarMonthOverride.value)
+        } finally { vm.viewModelScope.cancel(); db.close() }
+    }
+
     @Test fun hourlyChartSplitsTimerSessionByActualHourOverlap() {
         val source = row(1, 6600, 20)
         val start = date.atTime(13, 0).atZone(zone).toInstant().toEpochMilli()
