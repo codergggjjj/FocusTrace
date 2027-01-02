@@ -144,4 +144,43 @@ class FocusCalendarUiTest {
         compose.onNodeWithTag("calendar-next-month").assertIsNotEnabled()
     }
 
+    @Test fun monthAnimationKeepsGridHeightDuringLoadAndSlidesInFromCorrectSide() {
+        val january = YearMonth.of(2024, 1)
+        val december = january.minusMonths(1)
+        val date = january.atDay(15)
+        val zone = ZoneId.systemDefault()
+        fun monthSummary(month: YearMonth) =
+            summarizeStatistics(emptyList(), statisticsRange(month.atDay(1), StatisticsPeriod.MONTH, zone))
+        var month by mutableStateOf(january)
+        var calendar by mutableStateOf<LoadState<StatisticsSummary>>(LoadState.Ready(monthSummary(january)))
+        var selected by mutableStateOf(date)
+        compose.setContent { FocusTraceTheme(ThemeMode.LIGHT) {
+            Column(Modifier.width(328.dp).verticalScroll(rememberScrollState())) {
+                FocusCalendarTimeline(calendar,
+                    summarizeStatistics(emptyList(), statisticsRange(selected, StatisticsPeriod.DAY, zone)),
+                    month, month < january, {
+                        month = month.plusMonths(it.toLong())
+                        calendar = LoadState.Loading
+                    }, selected, false, { selected = it }, {}, {}, {}, {}, {})
+            }
+        } }
+        val gridHeight = compose.onNodeWithTag("calendar-swipe").getUnclippedBoundsInRoot().let { it.bottom - it.top }
+        compose.onNodeWithTag("calendar-previous-month").performClick()
+        compose.onNodeWithTag("calendar-month").assertTextEquals("2024 年 1 月")
+        assertEquals(gridHeight, compose.onNodeWithTag("calendar-swipe").getUnclippedBoundsInRoot().let { it.bottom - it.top })
+        compose.onAllNodes(hasTestTag("heat-day-$date") and isEnabled()).assertCountEquals(0)
+        compose.runOnIdle { assertEquals(date, selected) }
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.runOnIdle { calendar = LoadState.Ready(monthSummary(december)) }
+            compose.mainClock.advanceTimeBy(80)
+            val newDay = "heat-day-${december.atDay(15)}"
+            val movingX = compose.onNodeWithTag(newDay).getUnclippedBoundsInRoot().left
+            compose.mainClock.advanceTimeBy(500)
+            val settledX = compose.onNodeWithTag(newDay).getUnclippedBoundsInRoot().left
+            assertTrue("上个月应由左侧滑入", movingX < settledX)
+            compose.onNodeWithTag("calendar-month").assertTextEquals("2023 年 12 月")
+        } finally { compose.mainClock.autoAdvance = true }
+    }
+
 }

@@ -1,5 +1,14 @@
 package com.focustrace.ui.statistics
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -23,8 +32,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -162,6 +173,8 @@ internal fun FocusDetailsDialog(summary: StatisticsSummary, insights: FocusInsig
     }, confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } })
 }
 
+private data class CalendarPage(val month: YearMonth, val state: LoadState<StatisticsSummary>)
+
 @Composable
 internal fun FocusCalendarTimeline(calendar: LoadState<StatisticsSummary>, summary: StatisticsSummary,
     month: YearMonth, canNextMonth: Boolean, onShiftMonth: (Int) -> Unit,
@@ -169,6 +182,12 @@ internal fun FocusCalendarTimeline(calendar: LoadState<StatisticsSummary>, summa
     onAdd: () -> Unit, onAll: () -> Unit, onEdit: (Long) -> Unit, onReport: (Long) -> Unit) {
     val shiftMonth by rememberUpdatedState(onShiftMonth)
     val canGoNext by rememberUpdatedState(canNextMonth)
+    val requested = CalendarPage(month, calendar)
+    var lastReady by remember { mutableStateOf<CalendarPage?>(null) }
+    SideEffect { if (calendar is LoadState.Ready) lastReady = requested }
+    // Keep the previous grid in place while a different month loads; never let it select stale dates.
+    val page = if (calendar == LoadState.Loading && lastReady?.month != month) lastReady ?: requested else requested
+    val pendingMonth = page.month != month
     StatisticsSection("专注日历", null,
         modifier = Modifier.testTag("calendar-timeline")) {
         val width = if (wide) Modifier.widthIn(max = 520.dp).align(Alignment.CenterHorizontally) else Modifier
@@ -177,8 +196,14 @@ internal fun FocusCalendarTimeline(calendar: LoadState<StatisticsSummary>, summa
                 IconButton(onClick = { onShiftMonth(-1) }, modifier = Modifier.testTag("calendar-previous-month")) {
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "日历上个月")
                 }
-                Text("${month.year} 年 ${month.monthValue} 月", Modifier.weight(1f).testTag("calendar-month"),
-                    style = MaterialTheme.typography.titleSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                AnimatedContent(targetState = page.month, modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.Center,
+                    transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(140)) },
+                    label = "calendar-month-label") { displayedMonth ->
+                    Text("${displayedMonth.year} 年 ${displayedMonth.monthValue} 月",
+                        modifier = if (displayedMonth == page.month) Modifier.testTag("calendar-month") else Modifier.clearAndSetSemantics {},
+                        style = MaterialTheme.typography.titleSmall)
+                }
                 IconButton(onClick = { onShiftMonth(1) }, enabled = canNextMonth,
                     modifier = Modifier.testTag("calendar-next-month")) {
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "日历下个月")
@@ -195,11 +220,29 @@ internal fun FocusCalendarTimeline(calendar: LoadState<StatisticsSummary>, summa
                     }
                 )
             }.testTag("calendar-swipe")) {
-                when (calendar) {
-                    is LoadState.Ready -> FocusHeatmap(calendar.value, selectedDate, onSelectDay = onSelectDay)
-                    is LoadState.Error -> TextButton(onClick = onRetry) { Text("日历加载失败，点击重试") }
-                    LoadState.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                AnimatedContent(
+                    targetState = page,
+                    modifier = Modifier.fillMaxWidth().clipToBounds(),
+                    contentKey = { it.month },
+                    transitionSpec = {
+                        val direction = if (targetState.month > initialState.month) 1 else -1
+                        (slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { direction * it / 3 } +
+                            fadeIn(tween(220)) togetherWith
+                            slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { -direction * it / 3 } +
+                            fadeOut(tween(160))).using(SizeTransform(clip = true) { _, _ -> tween(260) })
+                    },
+                    label = "calendar-month-transition"
+                ) { displayed ->
+                    val active = displayed.month == month && displayed.state == calendar
+                    Box(if (active) Modifier else Modifier.clearAndSetSemantics {}) {
+                        when (val state = displayed.state) {
+                            is LoadState.Ready -> FocusHeatmap(state.value, selectedDate, enabled = active, onSelectDay = onSelectDay)
+                            is LoadState.Error -> TextButton(onClick = onRetry, enabled = active) { Text("日历加载失败，点击重试") }
+                            LoadState.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                        }
+                    }
                 }
+                if (pendingMonth) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
             }
             Column {
                 HorizontalDivider(Modifier.testTag("calendar-divider"),

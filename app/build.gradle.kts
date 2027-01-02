@@ -11,8 +11,8 @@ android {
         applicationId = "com.focustrace"
         minSdk = 26
         targetSdk = 34
-        versionCode = 44
-        versionName = "1.0.42"
+        versionCode = 45
+        versionName = "1.0.43"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {

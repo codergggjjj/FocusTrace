@@ -35,7 +35,7 @@ fun heatLevel(seconds: Long): Int = when {
 }
 
 @Composable
-fun FocusHeatmap(summary: StatisticsSummary, selectedDate: LocalDate?, wide: Boolean = false, onSelectDay: (LocalDate) -> Unit) {
+fun FocusHeatmap(summary: StatisticsSummary, selectedDate: LocalDate?, wide: Boolean = false, enabled: Boolean = true, onSelectDay: (LocalDate) -> Unit) {
     val colors = listOf(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.primary.copy(alpha = .18f),
         MaterialTheme.colorScheme.primary.copy(alpha = .36f), MaterialTheme.colorScheme.primary.copy(alpha = .65f), MaterialTheme.colorScheme.primary)
     val today = LocalDate.now(summary.range.zone)
@@ -81,7 +81,7 @@ fun FocusHeatmap(summary: StatisticsSummary, selectedDate: LocalDate?, wide: Boo
                             .semantics {
                                 contentDescription = "${day.date}，有效学习 ${formatDuration(day.totals.focusSeconds)}${if (selected) "，已选择" else ""}"
                             }
-                            .selectable(selected = selected, enabled = !future) { onSelectDay(day.date) },
+                            .selectable(selected = selected, enabled = enabled && !future) { onSelectDay(day.date) },
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Box(Modifier.fillMaxWidth().aspectRatio(1f)
